@@ -1,0 +1,103 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      region:
+        description: Fatal Frame data region
+        required: true
+        default: US
+        type: choice
+        options:
+          - US
+          - EU
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    env:
+      ANDROID_API: "21"
+      TARGET_SDK: "35"
+      NDK_VERSION: "28.2.13676358"
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager --install \
+            "platforms;android-${TARGET_SDK}" \
+            "build-tools;${TARGET_SDK}.0.0" \
+            "platform-tools" \
+            "ndk;${NDK_VERSION}" \
+            "cmake;3.31.4"
+
+      - name: Set Android environment
+        shell: bash
+        run: |
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          echo "$ANDROID_HOME/cmake/3.31.4/bin" >> "$GITHUB_PATH"
+
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build zip unzip pkg-config nasm
+
+      - name: Build Android FFmpeg
+        shell: bash
+        run: bash scripts/build-android-ffmpeg.sh arm64-v8a
+
+      - name: Configure and build APK
+        shell: bash
+        env:
+          BUILD_EU_VERSION: ${{ inputs.region == 'EU' && 'ON' || 'OFF' }}
+        run: |
+          cmake -S . -B cmake-build-android-arm64 -G Ninja \
+            -DCMAKE_MAKE_PROGRAM="$(command -v ninja)" \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DSDL_ANDROID_HOME="$ANDROID_HOME" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM="android-$ANDROID_API" \
+            -DANDROID_STL=c++_static \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_EU_VERSION="$BUILD_EU_VERSION" \
+            -DMIKUPAN_ANDROID_FFMPEG_ROOT="$GITHUB_WORKSPACE/artifacts/android-ffmpeg" \
+            -DMIKUPAN_ANDROID_TARGET_SDK="$TARGET_SDK" \
+            -DMIKUPAN_COMPILE_SHADERS=OFF
+          cmake --build cmake-build-android-arm64 --target MikuPan-apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MikuPan-${{ inputs.region }}-Android-arm64-v8a
+          if-no-files-found: error
+          path: cmake-build-android-arm64/MikuPan.apk
+
+      - name: Upload FFmpeg package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Android-FFmpeg-arm64-v8a
+          if-no-files-found: error
+          path: artifacts/android-ffmpeg
+
+      - name: Publish build summary
+        run: |
+          echo "## MikuPan Android APK" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Region: **${{ inputs.region }}**" >> "$GITHUB_STEP_SUMMARY"
+          echo "- ABI: **arm64-v8a**" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Download **MikuPan-${{ inputs.region }}-Android-arm64-v8a** below." >> "$GITHUB_STEP_SUMMARY"
+          echo "- APK does not include copyrighted Fatal Frame game data." >> "$GITHUB_STEP_SUMMARY"
