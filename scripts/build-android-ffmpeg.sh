@@ -64,7 +64,6 @@ cd "$WORK"
   --disable-everything \
   --disable-avdevice \
   --disable-avfilter \
-  --disable-postproc \
   --disable-network \
   --enable-avcodec \
   --enable-avformat \
