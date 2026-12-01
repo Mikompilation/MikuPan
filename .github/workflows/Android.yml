@@ -40,7 +40,6 @@ jobs:
         run: |
           SDKMANAGER=$(find "$SDK/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -n1)
           test -n "$SDKMANAGER"
-          echo "Using sdkmanager: $SDKMANAGER"
           yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
           "$SDKMANAGER" --install \
             "platforms;android-$TARGET_SDK" \
@@ -60,7 +59,22 @@ jobs:
           echo "$SDK/cmake/3.31.4/bin" >> "$GITHUB_PATH"
 
       - name: Install build tools
-        run: sudo apt-get update && sudo apt-get install -y ninja-build zip unzip pkg-config nasm
+        run: sudo apt-get update && sudo apt-get install -y ninja-build zip unzip pkg-config nasm glslang-tools
+
+      - name: Compile Android SPIR-V shaders
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p resources/shaders/spirv
+          shopt -s nullglob
+          for shader in resources/shaders/hlsl/*.vert.hlsl; do
+            name=$(basename "$shader" .hlsl)
+            glslangValidator -V --target-env vulkan1.1 -S vert -I resources/shaders/hlsl -o "resources/shaders/spirv/${name}.spv" "$shader"
+          done
+          for shader in resources/shaders/hlsl/*.frag.hlsl; do
+            name=$(basename "$shader" .hlsl)
+            glslangValidator -V --target-env vulkan1.1 -S frag -I resources/shaders/hlsl -o "resources/shaders/spirv/${name}.spv" "$shader"
+          done
 
       - name: Build Android FFmpeg
         shell: bash
