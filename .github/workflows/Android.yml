@@ -19,6 +19,7 @@ jobs:
   android:
     runs-on: ubuntu-24.04
     env:
+      SDK: /usr/local/lib/android/sdk
       ANDROID_API: "21"
       TARGET_SDK: "35"
       NDK_VERSION: "28.2.13676358"
@@ -35,21 +36,22 @@ jobs:
           java-version: "21"
 
       - name: Install Android SDK packages
-        env:
-          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-          ANDROID_HOME: /usr/local/lib/android/sdk
+        shell: bash
         run: |
-          sdkmanager --install \
-            "platforms;android-35" \
-            "build-tools;35.0.0" \
+          SDKMANAGER=$(find "$SDK/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -n1)
+          test -n "$SDKMANAGER"
+          echo "Using sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --install \
+            "platforms;android-$TARGET_SDK" \
+            "build-tools;$TARGET_SDK.0.0" \
             "platform-tools" \
-            "ndk;28.2.13676358" \
+            "ndk;$NDK_VERSION" \
             "cmake;3.31.4"
 
       - name: Set Android environment
         shell: bash
         run: |
-          SDK=/usr/local/lib/android/sdk
           NDK_DIR="$SDK/ndk/$NDK_VERSION"
           test -d "$NDK_DIR"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
@@ -65,7 +67,6 @@ jobs:
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
           ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/28.2.13676358
-          NDK_VERSION: 28.2.13676358
         run: bash scripts/build-android-ffmpeg.sh arm64-v8a
 
       - name: Configure and build APK
