@@ -34,36 +34,45 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android SDK packages
+        env:
+          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+          ANDROID_HOME: /usr/local/lib/android/sdk
         run: |
           sdkmanager --install \
-            "platforms;android-${TARGET_SDK}" \
-            "build-tools;${TARGET_SDK}.0.0" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
             "platform-tools" \
-            "ndk;${NDK_VERSION}" \
+            "ndk;28.2.13676358" \
             "cmake;3.31.4"
 
       - name: Set Android environment
         shell: bash
         run: |
-          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
-          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
-          echo "$ANDROID_HOME/cmake/3.31.4/bin" >> "$GITHUB_PATH"
+          SDK=/usr/local/lib/android/sdk
+          NDK_DIR="$SDK/ndk/$NDK_VERSION"
+          test -d "$NDK_DIR"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "$SDK/cmake/3.31.4/bin" >> "$GITHUB_PATH"
 
       - name: Install build tools
         run: sudo apt-get update && sudo apt-get install -y ninja-build zip unzip pkg-config nasm
 
       - name: Build Android FFmpeg
         shell: bash
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+          ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/28.2.13676358
+          NDK_VERSION: 28.2.13676358
         run: bash scripts/build-android-ffmpeg.sh arm64-v8a
 
       - name: Configure and build APK
         shell: bash
         env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+          ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/28.2.13676358
           BUILD_EU_VERSION: ${{ inputs.region == 'EU' && 'ON' || 'OFF' }}
         run: |
           cmake -S . -B cmake-build-android-arm64 -G Ninja \
