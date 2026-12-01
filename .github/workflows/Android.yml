@@ -1,0 +1,127 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      region:
+        description: Fatal Frame data region
+        required: true
+        default: US
+        type: choice
+        options:
+          - US
+          - EU
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    env:
+      SDK: /usr/local/lib/android/sdk
+      ANDROID_API: "21"
+      TARGET_SDK: "35"
+      NDK_VERSION: "28.2.13676358"
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          SDKMANAGER=$(find "$SDK/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -n1)
+          test -n "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --install \
+            "platforms;android-$TARGET_SDK" \
+            "build-tools;$TARGET_SDK.0.0" \
+            "platform-tools" \
+            "ndk;$NDK_VERSION" \
+            "cmake;3.31.4"
+
+      - name: Set Android environment
+        shell: bash
+        run: |
+          NDK_DIR="$SDK/ndk/$NDK_VERSION"
+          test -d "$NDK_DIR"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "$SDK/cmake/3.31.4/bin" >> "$GITHUB_PATH"
+
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build zip unzip pkg-config nasm glslang-tools
+
+      - name: Compile Android SPIR-V shaders
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p resources/shaders/spirv
+          shopt -s nullglob
+          for shader in resources/shaders/hlsl/*.vert.hlsl; do
+            name=$(basename "$shader" .hlsl)
+            glslangValidator -V --target-env vulkan1.1 -S vert -I resources/shaders/hlsl -o "resources/shaders/spirv/${name}.spv" "$shader"
+          done
+          for shader in resources/shaders/hlsl/*.frag.hlsl; do
+            name=$(basename "$shader" .hlsl)
+            glslangValidator -V --target-env vulkan1.1 -S frag -I resources/shaders/hlsl -o "resources/shaders/spirv/${name}.spv" "$shader"
+          done
+
+      - name: Build Android FFmpeg
+        shell: bash
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+          ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/28.2.13676358
+        run: bash scripts/build-android-ffmpeg.sh arm64-v8a
+
+      - name: Configure and build APK
+        shell: bash
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+          ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/28.2.13676358
+          BUILD_EU_VERSION: ${{ inputs.region == 'EU' && 'ON' || 'OFF' }}
+        run: |
+          cmake -S . -B cmake-build-android-arm64 -G Ninja \
+            -DCMAKE_MAKE_PROGRAM="$(command -v ninja)" \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DSDL_ANDROID_HOME="$ANDROID_HOME" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM="android-$ANDROID_API" \
+            -DANDROID_STL=c++_static \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_EU_VERSION="$BUILD_EU_VERSION" \
+            -DMIKUPAN_ANDROID_FFMPEG_ROOT="$GITHUB_WORKSPACE/artifacts/android-ffmpeg" \
+            -DMIKUPAN_ANDROID_TARGET_SDK="$TARGET_SDK" \
+            -DMIKUPAN_COMPILE_SHADERS=OFF
+          cmake --build cmake-build-android-arm64 --target MikuPan-apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MikuPan-${{ inputs.region }}-Android-arm64-v8a
+          if-no-files-found: error
+          path: cmake-build-android-arm64/MikuPan.apk
+
+      - name: Upload FFmpeg package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Android-FFmpeg-arm64-v8a
+          if-no-files-found: error
+          path: artifacts/android-ffmpeg
+
+      - name: Publish build summary
+        run: |
+          echo "## MikuPan Android APK" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Region: **${{ inputs.region }}**" >> "$GITHUB_STEP_SUMMARY"
+          echo "- ABI: **arm64-v8a**" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Download **MikuPan-${{ inputs.region }}-Android-arm64-v8a** below." >> "$GITHUB_STEP_SUMMARY"
+          echo "- APK does not include copyrighted Fatal Frame game data." >> "$GITHUB_STEP_SUMMARY"
