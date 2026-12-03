@@ -24,6 +24,10 @@ static SDL_Window* kept_window;
 
 void MikuPanHost::RequestRegion(Region region)
 {
+    if (region == Region::JP)
+    {
+        return;
+    }
     region_requested = true;
     requested_region = region;
 }
@@ -67,6 +71,10 @@ static bool HasUiResources()
 
 static SDL_AppResult StartEngine(Region region)
 {
+    if (region == Region::JP)
+    {
+        return SDL_APP_FAILURE;
+    }
     engine = region == Region::EU ? &MikuPanHost::GetEuEngine()
                                   : &MikuPanHost::GetUsEngine();
 

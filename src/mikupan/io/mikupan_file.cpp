@@ -62,6 +62,15 @@ static std::string required_data_problem;
 /// The releases there is an engine for, as a player would call them.
 static constexpr const char *kSupportedReleases =
     "Fatal Frame (NTSC-U) or Project Zero (PAL)";
+static constexpr const char *kJapaneseRelease =
+    "Detected Zero (NTSC-J, SLPS-25074). Select Fatal Frame (NTSC-U) or "
+    "Project Zero (PAL) to play. For Japanese audio, select Zero for the "
+    "undub under Settings > Special.";
+static constexpr const char *kJapaneseIndexOnly =
+    "This index matches the size of the NTSC-J release. Select the ISO or "
+    "provide IMG_BD.BIN to check both files.";
+static constexpr const char *kJapaneseBootFile = "SLPS_250.74";
+static constexpr const char *kSystemCnfFile = "SYSTEM.CNF";
 
 /// The game data of a run.
 struct MikuPan_GameData
@@ -891,24 +900,24 @@ MikuPanHost::Region MikuPan_GetEngineRegion()
 #endif
 }
 
-static bool MikuPan_CheckGameData(const MikuPan_GameData& data,
-                                  MikuPanHost::Region *region)
+static DiscBoot MikuPan_GetDiscBoot(SDL_IOStream *system_cnf)
 {
-    /// Asked every frame while there is nothing to play, and the files may
-    /// still be copying, so a failure only holds for a moment.
-    static std::string failed_files;
-    static Uint64 failed_until = 0;
-    const std::string files = data.hd_path + '\n' + data.bd_path;
-
-    if (files == failed_files && SDL_GetTicks() < failed_until)
+    if (system_cnf == nullptr)
     {
-        return false;
+        return DiscBoot::Other;
     }
+    const bool japanese = IsJapaneseDiscBoot(system_cnf);
+    SDL_CloseIO(system_cnf);
+    return japanese ? DiscBoot::Japanese : DiscBoot::Other;
+}
 
-    SDL_IOStream *index = MikuPan_OpenStream(data.hd_path.c_str());
-    SDL_IOStream *archive = MikuPan_OpenStream(data.bd_path.c_str());
-    const GameDataCheck check = CheckGameData(index, archive, region);
-
+static GameDataCheck MikuPan_CheckArchivePaths(
+    const std::string& hd_path, const std::string& bd_path,
+    MikuPanHost::Region *region, DiscBoot boot = DiscBoot::LooseFiles)
+{
+    SDL_IOStream *index = MikuPan_OpenStream(hd_path.c_str());
+    SDL_IOStream *archive = MikuPan_OpenStream(bd_path.c_str());
+    const GameDataCheck check = CheckGameData(index, archive, region, boot);
     for (SDL_IOStream *stream : {index, archive})
     {
         if (stream != nullptr)
@@ -916,12 +925,46 @@ static bool MikuPan_CheckGameData(const MikuPan_GameData& data,
             SDL_CloseIO(stream);
         }
     }
+    return check;
+}
+
+static bool MikuPan_CheckGameData(const MikuPan_GameData& data,
+                                  MikuPanHost::Region *region)
+{
+    /// Asked every frame while there is nothing to play, and the files may
+    /// still be copying, so a failure only holds for a moment.
+    static std::string failed_files;
+    static Uint64 failed_until = 0;
+    const std::string files = data.settings + '\n' + data.hd_path + '\n' + data.bd_path;
+
+    if (files == failed_files && SDL_GetTicks() < failed_until)
+    {
+        return false;
+    }
+
+    DiscBoot boot = DiscBoot::LooseFiles;
+    if (MikuPan_IsDiscPathString(data.hd_path))
+    {
+        boot = MikuPan_GetDiscBoot(MikuPan_DiscImageOpenFile(kSystemCnfFile));
+        if (boot == DiscBoot::Japanese && !MikuPan_DiscImageHasFile(kJapaneseBootFile))
+        {
+            failed_files = files;
+            failed_until = SDL_GetTicks() + 1000;
+            required_data_problem = "The Japanese disc image is incomplete.";
+            return false;
+        }
+    }
+    const GameDataCheck check =
+        MikuPan_CheckArchivePaths(data.hd_path, data.bd_path, region, boot);
 
     switch (check)
     {
         case GameDataCheck::Playable:
             required_data_problem.clear();
             return true;
+        case GameDataCheck::RecognizedUnsupported:
+            required_data_problem = kJapaneseRelease;
+            break;
         case GameDataCheck::Unreadable:
             required_data_problem = "The game data could not be read.";
             break;
@@ -1046,7 +1089,11 @@ static bool MikuPan_UseDiscImage(const std::string& path, std::string *problem)
 
     if (index != nullptr && archive != nullptr)
     {
-        check = CheckGameData(index, archive, &region);
+        const DiscBoot boot =
+            MikuPan_GetDiscBoot(MikuPan_DiscIndexOpenFile(*image, kSystemCnfFile));
+        check = boot == DiscBoot::Japanese
+            && !MikuPan_DiscIndexHasFile(*image, kJapaneseBootFile)
+            ? GameDataCheck::Mismatched : CheckGameData(index, archive, &region, boot);
     }
 
     for (SDL_IOStream *stream : {index, archive})
@@ -1061,6 +1108,12 @@ static bool MikuPan_UseDiscImage(const std::string& path, std::string *problem)
     {
         *problem = std::string("That disc image is not ") + kSupportedReleases
             + ".";
+        return false;
+    }
+
+    if (check == GameDataCheck::RecognizedUnsupported)
+    {
+        *problem = kJapaneseRelease;
         return false;
     }
 
@@ -1109,6 +1162,46 @@ static bool MikuPan_UseArchiveFile(int source, const std::string& path,
         return false;
     }
 
+    const size_t separator = path.find_last_of("/\\");
+    const bool has_folder = path.rfind("content://", 0) != 0
+        && separator != std::string::npos;
+    const std::string folder = has_folder ? path.substr(0, separator + 1)
+                                          : std::string();
+    const auto companion = [&](const char *filename, const char *picked_path) {
+        if (has_folder)
+        {
+            const std::string sibling = MikuPan_GetPathInFolder(folder, filename);
+            if (MikuPan_PathHasContent(sibling))
+            {
+                return sibling;
+            }
+        }
+        return std::string(picked_path);
+    };
+    const std::string hd_path = is_hd ? path
+        : companion("IMG_HD.BIN", mikupan_configuration.img_hd_path);
+    const int64_t hd_size = is_hd ? size : MikuPan_GetStreamSize(hd_path);
+    if (RegionOfIndexSize(hd_size, &region) && region == MikuPanHost::Region::JP)
+    {
+        const std::string bd_path = is_hd
+            ? companion("IMG_BD.BIN", mikupan_configuration.img_bd_path) : path;
+        const GameDataCheck check = MikuPan_CheckArchivePaths(hd_path, bd_path, &region);
+        switch (check)
+        {
+            case GameDataCheck::RecognizedUnsupported:
+                *problem = kJapaneseRelease;
+                break;
+            case GameDataCheck::Unreadable:
+                *problem = kJapaneseIndexOnly;
+                break;
+            default:
+                *problem = "IMG_HD.BIN and IMG_BD.BIN do not belong "
+                           "together, or one is incomplete.";
+                break;
+        }
+        return false;
+    }
+
     auto& picked = is_hd ? mikupan_configuration.img_hd_path
                          : mikupan_configuration.img_bd_path;
     auto& other = is_hd ? mikupan_configuration.img_bd_path
@@ -1123,10 +1216,8 @@ static bool MikuPan_UseArchiveFile(int source, const std::string& path,
     /// Its folder becomes the data folder, so that the other archive and the
     /// MOVIE folders are found if they sit beside it, as they do on the disc.
     /// The other archive picked before may be of another release.
-    const size_t separator = path.find_last_of("/\\");
-    if (path.rfind("content://", 0) != 0 && separator != std::string::npos)
+    if (has_folder)
     {
-        const std::string folder = path.substr(0, separator + 1);
         (void)MikuPan_SetConfigPath(mikupan_configuration.data_folder, folder);
 
         if (MikuPan_PathHasContent(MikuPan_GetPathInFolder(

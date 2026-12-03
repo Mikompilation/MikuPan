@@ -1,0 +1,80 @@
+MSN_LOAD_DAT scn2160_load[] = {
+    {
+        .file_no = 765,
+        .file_type = 8,
+        .tmp_no = 0,
+        .addr = 0xd00000,
+    },
+    {
+        .file_no = 825,
+        .file_type = 9,
+        .tmp_no = 13,
+        .addr = 0xae0000,
+    },
+    {
+        .file_no = 1334,
+        .file_type = 2,
+        .tmp_no = 0,
+        .addr = 0x11,
+    },
+    {
+        .file_no = 778,
+        .file_type = 8,
+        .tmp_no = 0,
+        .addr = 0xe80000,
+    },
+    {
+        .file_no = 770,
+        .file_type = 8,
+        .tmp_no = 0,
+        .addr = 0xf00000,
+    },
+    {
+        .file_no = 785,
+        .file_type = 8,
+        .tmp_no = 0,
+        .addr = 0xf80000,
+    },
+    {
+        .file_no = 888,
+        .file_type = 10,
+        .tmp_no = 18,
+        .addr = 0xc48000,
+    },
+    {
+        .file_no = 889,
+        .file_type = 10,
+        .tmp_no = 26,
+        .addr = 0xc50000,
+    },
+    {
+        .file_no = 871,
+        .file_type = 10,
+        .tmp_no = 33,
+        .addr = 0xc5c000,
+    },
+    {
+        .file_no = 1385,
+        .file_type = 2,
+        .tmp_no = 0,
+        .addr = 0x17,
+    },
+    {
+        .file_no = 1395,
+        .file_type = 2,
+        .tmp_no = 0,
+        .addr = 0x18,
+    },
+    {
+        .file_no = 1384,
+        .file_type = 2,
+        .tmp_no = 0,
+        .addr = 0x19,
+    },
+    {
+        .file_no = 0,
+        .file_type = 0,
+        .tmp_no = 0,
+        .addr = 0x0,
+    },
+};

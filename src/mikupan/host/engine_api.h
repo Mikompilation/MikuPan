@@ -1,12 +1,12 @@
 #pragma once
 #include <SDL3/SDL.h>
 
-/// Both releases of the game are compiled into the executable, each as an
-/// engine in a namespace of its own (mikupan_region.h). The host (main.cpp)
-/// runs the one that plays the game data the player has.
+/// The NTSC-U and PAL engines are compiled into the executable, each in a
+/// namespace of its own (mikupan_region.h). The host selects an engine for
+/// playable data. NTSC-J is also recognized by the data picker.
 namespace MikuPanHost
 {
-enum class Region { US, EU };
+enum class Region { US, EU, JP };
 
 struct Engine
 {
