@@ -453,12 +453,18 @@ add_custom_target(mikupan_data_headers
 )
 message(STATUS "MikuPan data headers: ${MIKUPAN_DATA_SOURCE_DIR}")
 
+# The release workflow passes the version it is building; any other build reads it
+# from `git describe`.
+set(MIKUPAN_VERSION "" CACHE STRING
+        "Release number, e.g. 1.0.0; empty to take the version from git describe.")
+
 # Generate once at configure time so the header always exists for compilation.
 execute_process(
         COMMAND ${CMAKE_COMMAND}
         -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/cmake/mikupan_version.h.in
         -DDST=${MIKUPAN_VERSION_HEADER}
         -DGIT_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+        -DVERSION=${MIKUPAN_VERSION}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateVersion.cmake
 )
 
@@ -469,6 +475,7 @@ add_custom_target(mikupan_version
         -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/cmake/mikupan_version.h.in
         -DDST=${MIKUPAN_VERSION_HEADER}
         -DGIT_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+        -DVERSION=${MIKUPAN_VERSION}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateVersion.cmake
         BYPRODUCTS ${MIKUPAN_VERSION_HEADER}
         COMMENT "Updating MikuPan build version info"

@@ -3,6 +3,9 @@
 # build-time custom target so the version header tracks the actual built commit.
 #
 # Required -D args: SRC (template), DST (output header), GIT_DIR (repo root).
+# Optional: VERSION, the release number the release workflow is building (e.g. 1.0.0). It
+# stands in for the tag and `git describe`, because the release's tag only exists once
+# the build is published.
 
 set(MIKUPAN_GIT_TAG      "unknown")
 set(MIKUPAN_GIT_COMMIT   "unknown")
@@ -47,6 +50,11 @@ if(GIT_EXE)
     if(_branch_res EQUAL 0 AND _branch)
         set(MIKUPAN_GIT_BRANCH "${_branch}")
     endif()
+endif()
+
+if(DEFINED VERSION AND NOT VERSION STREQUAL "")
+    set(MIKUPAN_GIT_TAG      "v${VERSION}")
+    set(MIKUPAN_GIT_DESCRIBE "v${VERSION}")
 endif()
 
 # Date only (no time): keeps the header content stable across rebuilds on the
