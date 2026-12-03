@@ -1,0 +1,2 @@
+# Run by bash on the CI runners
+*.sh text eol=lf

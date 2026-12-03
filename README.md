@@ -190,6 +190,51 @@ access to that folder.
 magnification for UI sprites. It defaults to on; use **Save Configuration**
 to retain changes. Effects and screen captures keep their original filtering.
 
+# Releases
+Builds are published as numbered releases (`vMAJOR.MINOR.PATCH`), which replace
+the old nightly build. Every push to `main` that changes what ships (`src/`,
+`sdk/`, `vu1/`, `iop_orig/`, `resources/`, `extern/`, `cmake/`,
+`CMakeLists.txt`) becomes the next patch release:
+`.github/workflows/Release.yml` takes the highest `vX.Y.Z` tag, adds one
+(`v0.0.1` first), builds the US and EU versions for Windows, Linux and macOS and
+publishes the zips under the new tag. Docs and tooling pushes release nothing,
+and a failed build leaves its number unused. The last nightly is kept
+as the `nightly-old` pre-release, so its download count stays visible;
+the first numbered release moves it there and writes the nightly total into
+its notes.
+
+Run the workflow by hand (**Actions → Release → Run workflow**) to:
+
+- raise the minor or major number instead (**bump**);
+- release exactly the version you type (**version**, e.g. `1.0.0`), whatever the
+  count says. A version with a label (`1.0.0-rc.1`) is published as a
+  pre-release, and the count carries on from the last plain `vX.Y.Z`.
+
+A manual run releases `main` only. Releases run one at a time, and GitHub keeps
+only one run waiting: a push to `main` while a release is building replaces a
+manual run that is still waiting, so start that one again once it shows as
+cancelled.
+
+Each release lists the **Additions** and **Fixes** since the one before, one
+line per commit. A commit is sorted by its subject: one that starts with *Fix*,
+*Correct*, *Restore*, *Prevent*... or says something was broken, crashed or no
+longer happens is a fix, and anything else an addition. Merges and commits that
+touch only docs or CI are left out. To choose for yourself, put a line in the
+commit message:
+
+```
+Release-note: fix        (or: addition, skip)
+```
+
+A release build shows its number as the version (`vX.Y.Z`); any other build
+shows `git describe`.
+
+| zip | built with |
+|---|---|
+| `MikuPan_{US,EU}_windows_vX.Y.Z.zip` | MinGW (MSYS2) on `windows-latest` |
+| `MikuPan_{US,EU}_linux_vX.Y.Z.zip` | gcc-14 in Valve's Steam Runtime 3 SDK (Steam Deck; glibc 2.31 or newer) |
+| `MikuPan_{US,EU}_macos_vX.Y.Z.zip` | AppleClang on `macos-latest` |
+
 # PS2 save transfer
 
 Open **Settings → PS2 save transfer…** in the overlay to transfer gameplay saves.

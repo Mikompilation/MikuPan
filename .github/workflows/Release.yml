@@ -1,26 +1,80 @@
 name: Release
 
+# Numbered releases replace the old nightly build. Every push to main that changes what ships
+# becomes the next patch release. Run it by hand (Actions > Release > Run workflow) to raise
+# the minor or major number, to release a commit again, or to publish an exact version such
+# as 1.0.0 (or 1.0.0-rc.1 as a pre-release).
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
-      Version:
-        description: 'Version number e.g. 1.0'
+      bump:
+        description: "Which part of the version to raise"
         required: true
-        default: '0.0.1'
+        default: patch
+        type: choice
+        options: [patch, minor, major]
+      version:
+        description: "Or release exactly this version, e.g. 1.0.0 or 1.0.0-rc.1 (overrides the bump)"
+        required: false
+        default: ''
+        type: string
+
+# One release at a time: the next number comes from the last published tag.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 env:
   BUILD_TYPE: Release
   BUILD_STATIC: true
 
 jobs:
+  version:
+    # Don't release from forks, or from a manual run started on another branch.
+    if: ${{ github.repository == 'Mikompilation/MikuPan' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.next.outputs.release }}
+      version: ${{ steps.next.outputs.version }}
+      tag: ${{ steps.next.outputs.tag }}
+      previous: ${{ steps.next.outputs.previous }}
+      prerelease: ${{ steps.next.outputs.prerelease }}
+      latest: ${{ steps.next.outputs.latest }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # every tag, to find the last release
+
+      # A push releases only when something that ships changed; a manual run always does.
+      - name: Work out the next version
+        id: next
+        env:
+          BUMP: ${{ inputs.bump || 'patch' }}
+          VERSION: ${{ inputs.version }}
+          EVENT: ${{ github.event_name }}
+        shell: bash   # named explicitly: that adds pipefail, so tee can't hide a failure
+        run: |
+          args=(--bump "$BUMP")
+          VERSION=${VERSION//[[:space:]]/}
+          if [ -n "$VERSION" ]; then args+=(--version "$VERSION"); fi
+          if [ "$EVENT" = push ]; then args+=(--if-changed); fi
+          bash .github/scripts/next-version.sh "${args[@]}" | tee -a "$GITHUB_OUTPUT"
+
   shaders:
+    needs: version
+    if: ${{ needs.version.outputs.release == 'true' }}
     runs-on: windows-latest
 
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: 'recursive'
-          fetch-depth: 0   # full history + tags so the version header resolves
 
       - name: Set up MSYS2 (Windows)
         uses: msys2/setup-msys2@v2
@@ -54,11 +108,12 @@ jobs:
             resources/shaders/spirv
 
   build:
-    needs: shaders
+    needs: [version, shaders]
     runs-on: ${{ matrix.sys.os }}
     # Empty for Windows and macOS, which run on the host.
     container: ${{ matrix.sys.container }}
     strategy:
+      fail-fast: false
       matrix:
         region:
           - { name: US, eu: "OFF" }
@@ -75,12 +130,15 @@ jobs:
     defaults:
       run:
         shell: ${{ matrix.sys.shell }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      ASSET: MikuPan_${{ matrix.region.name }}_${{ matrix.sys.name }}_${{ needs.version.outputs.tag }}.zip
 
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: 'recursive'
-          fetch-depth: 0   # full history + tags so the version header resolves
+          fetch-depth: 0   # full history + tags for the commit and branch in the version header
 
       - name: Download compiled shaders
         uses: actions/download-artifact@v4
@@ -88,8 +146,7 @@ jobs:
           name: compiled-shaders
           path: resources/shaders
 
-      # GCC-only codebase (see CMakeLists / sdk headers) — Windows builds with
-      # MinGW via MSYS2, not MSVC.
+      # GCC-only codebase — Windows builds with MinGW via MSYS2, not MSVC.
       - name: Set up MSYS2 (Windows)
         if: ${{ matrix.sys.os == 'windows-latest' }}
         uses: msys2/setup-msys2@v2
@@ -102,66 +159,177 @@ jobs:
             mingw-w64-x86_64-cmake
             mingw-w64-x86_64-ninja
 
+      # MIKUPAN_VERSION puts the release number in the version header: its tag does not
+      # exist yet for `git describe` to find.
       - name: Build (Windows / MinGW)
         if: ${{ matrix.sys.os == 'windows-latest' }}
         shell: msys2 {0}
         run: |
           git config --global --add safe.directory '*'
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} -DBUILD_STATIC=${{ env.BUILD_STATIC }} -DMIKUPAN_COMPILE_SHADERS=OFF -DBUILD_EU_VERSION=${{ matrix.region.eu }}
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} -DBUILD_STATIC=${{ env.BUILD_STATIC }} -DMIKUPAN_COMPILE_SHADERS=OFF -DBUILD_EU_VERSION=${{ matrix.region.eu }} -DMIKUPAN_VERSION="$VERSION"
           cmake --build build -j 12 --target MikuPan
 
       # The SDK already carries CMake, Ninja and every SDL development package.
       # Its default gcc is 10; gcc-14 is the newer one it ships.
       - name: Build (Linux / Steam Runtime)
         if: ${{ matrix.sys.os == 'ubuntu-latest' }}
-        shell: bash
         env:
           CC: gcc-14
           CXX: g++-14
         run: |
           git config --global --add safe.directory '*'
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} -DMIKUPAN_COMPILE_SHADERS=OFF -DBUILD_EU_VERSION=${{ matrix.region.eu }}
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} -DMIKUPAN_COMPILE_SHADERS=OFF -DBUILD_EU_VERSION=${{ matrix.region.eu }} -DMIKUPAN_VERSION="$VERSION"
           cmake --build build --target MikuPan
 
       # Guard the Steam Runtime 3 floor: newer GLIBC symbols or dynamic C++
       # runtimes can prevent the binary from starting on SteamOS or older distros.
       - name: Check Linux compatibility
         if: ${{ matrix.sys.os == 'ubuntu-latest' }}
-        shell: bash
         run: bash .github/scripts/check-linux-abi.sh build/MikuPan/MikuPan
 
       - name: Build (macOS)
         if: ${{ matrix.sys.os == 'macos-latest' }}
         run: |
-          cmake -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DBUILD_STATIC=${{env.BUILD_STATIC}} -DMIKUPAN_COMPILE_SHADERS=OFF -DBUILD_EU_VERSION=${{ matrix.region.eu }}
-          cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} -j 12 --target MikuPan
+          cmake -B build -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} -DBUILD_STATIC=${{ env.BUILD_STATIC }} -DMIKUPAN_COMPILE_SHADERS=OFF -DBUILD_EU_VERSION=${{ matrix.region.eu }} -DMIKUPAN_VERSION="$VERSION"
+          cmake --build build --config ${{ env.BUILD_TYPE }} --target MikuPan
 
       - name: Zip Windows App
         if: ${{ matrix.sys.os == 'windows-latest' }}
         working-directory: build
-        shell: pwsh
-        run: |
-          Compress-Archive -Path MikuPan/* -DestinationPath MikuPan_${{ matrix.region.name }}_${{ matrix.sys.name }}_v${{ github.event.inputs.version }}.zip
+        run: Compress-Archive -Path MikuPan/* -DestinationPath $env:ASSET
 
-      - name: Zip OSX App
-        if: ${{ matrix.sys.os == 'macos-latest' }}
-        working-directory: build/
-        shell: pwsh
-        run: |
-          Get-ChildItem -Path MikuPan/* | Compress-Archive -DestinationPath MikuPan_${{ matrix.region.name }}_${{ matrix.sys.name }}_v${{ github.event.inputs.version }}.zip
-
-      - name: Zip Ubuntu App
-        if: ${{ matrix.sys.os == 'ubuntu-latest' }}
+      - name: Zip macOS / Linux App
+        if: ${{ matrix.sys.os != 'windows-latest' }}
         working-directory: build
-        run: |
-          zip -r MikuPan_${{ matrix.region.name }}_${{ matrix.sys.name }}_v${{ github.event.inputs.version }}.zip MikuPan/*
+        run: zip -r "$ASSET" MikuPan/*
 
-      - name: Release
-        uses: ncipollo/release-action@a2e71bdd4e7dab70ca26a852f29600c98b33153e
+      - name: Upload release zip
+        uses: actions/upload-artifact@v4
         with:
-          draft: false
-          allowUpdates: true
-          replacesArtifacts: false
-          name: "MikuPan v${{ github.event.inputs.version }}"
-          tag: "v${{ github.event.inputs.version }}"
-          artifacts: build/MikuPan_${{ matrix.region.name }}_${{ matrix.sys.name }}_v${{ github.event.inputs.version }}.zip
+          name: release-${{ matrix.region.name }}-${{ matrix.sys.name }}
+          if-no-files-found: error
+          path: build/${{ env.ASSET }}
+
+  # Needs every build: a failed one publishes nothing and leaves the number unused.
+  publish:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      SHA: ${{ github.sha }}
+      TAG: ${{ needs.version.outputs.tag }}
+      PREVIOUS: ${{ needs.version.outputs.previous }}
+      PRERELEASE: ${{ needs.version.outputs.prerelease }}
+      LATEST: ${{ needs.version.outputs.latest }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the commits since the last release, for the notes
+
+      - name: Download release zips
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+
+      # Additions and Fixes since the last release (see the script for how a commit is
+      # sorted, and the Release-note: line that overrides it), then the downloads.
+      - name: Write release notes
+        run: |
+          {
+            bash .github/scripts/release-notes.sh "$PREVIOUS" "$SHA"
+            echo
+            echo "## Downloads"
+            echo
+            echo "| | US (NTSC-U) | EU (PAL) |"
+            echo "|---|---|---|"
+            echo "| Windows | \`MikuPan_US_windows_$TAG.zip\` | \`MikuPan_EU_windows_$TAG.zip\` |"
+            echo "| Steam Deck and Linux (Steam Runtime 3) | \`MikuPan_US_linux_$TAG.zip\` | \`MikuPan_EU_linux_$TAG.zip\` |"
+            echo "| macOS | \`MikuPan_US_macos_$TAG.zip\` | \`MikuPan_EU_macos_$TAG.zip\` |"
+            echo
+            echo "The game is not included. Copy \`IMG_HD.BIN\` and \`IMG_BD.BIN\` from your own Fatal Frame"
+            echo "disc next to the executable: the US build needs the NTSC-U (USA) disc and the EU build"
+            echo "the PAL (Europe) one. Japanese discs do not work."
+            echo
+            if [ -n "$PREVIOUS" ]; then
+              echo "**Full changelog:** https://github.com/$REPO/compare/$PREVIOUS...$TAG"
+              echo
+            fi
+            echo "Commit: $SHA"
+          } > notes.md
+          cat notes.md
+
+      # gh uploads to a draft and publishes it last, and the tag appears only then.
+      - name: Publish release
+        run: |
+          if gh api "repos/$REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "::error::$TAG already exists"
+            exit 1
+          fi
+          flags=(--latest="$LATEST")
+          if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
+          gh release create "$TAG" dist/*.zip --repo "$REPO" --target "$SHA" \
+            --title "MikuPan $TAG" --notes-file notes.md "${flags[@]}"
+
+  # The numbered releases replace the nightly build. Its last release stays, renamed to
+  # nightly-old with its assets, so its downloads keep counting; the `nightly` tag goes.
+  # A job of its own, so a failure here can be re-run without publishing again.
+  keep-old-nightly:
+    needs: [version, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      TAG: ${{ needs.version.outputs.tag }}
+      OLD: nightly-old
+
+    steps:
+      - name: Rename the nightly release to nightly-old
+        run: |
+          if ! release=$(gh api "repos/$REPO/releases/tags/nightly" 2>/dev/null); then
+            # Already renamed; a run that stopped before dropping the old tag left it here.
+            if gh api "repos/$REPO/git/ref/tags/$OLD" >/dev/null 2>&1 &&
+               gh api "repos/$REPO/git/ref/tags/nightly" >/dev/null 2>&1; then
+              gh api -X DELETE "repos/$REPO/git/refs/tags/nightly"
+            fi
+            echo "No nightly release left to rename."
+            exit 0
+          fi
+
+          # The nightly carried earlier builds' downloads in a marker in its notes, because
+          # replacing an asset resets its count. Add this last build's and write the total.
+          carried=$(jq -r '.body // ""' <<<"$release" \
+            | sed -n 's/.*<!-- nightly-downloads: \(.*\) -->.*/\1/p' | head -n1)
+          if [ -z "$carried" ] || ! jq -e 'type == "object"' >/dev/null 2>&1 <<<"$carried"; then
+            carried='{}'
+          fi
+          earlier=$(jq '[.[]] | add // 0' <<<"$carried")
+          last=$(jq '[.assets[].download_count] | add // 0' <<<"$release")
+          {
+            echo "**Retired.** Numbered releases replace the nightly build, starting with"
+            echo "[$TAG](https://github.com/$REPO/releases/tag/$TAG). This is the last nightly,"
+            echo "kept so its downloads still count."
+            echo
+            echo "**Nightly downloads when it was retired:** $((earlier + last))"
+            echo "($earlier of earlier nightlies, $last of this one)"
+            echo
+            echo "---"
+            echo
+            jq -r '.body // ""' <<<"$release"
+          } > notes.md
+
+          # A new tag on the same commit, the release moved onto it, then the old tag dropped.
+          if ! gh api "repos/$REPO/git/ref/tags/$OLD" >/dev/null 2>&1; then
+            sha=$(gh api "repos/$REPO/git/ref/tags/nightly" --jq .object.sha)
+            gh api "repos/$REPO/git/refs" -f ref="refs/tags/$OLD" -f sha="$sha" >/dev/null
+          fi
+          gh release edit nightly --repo "$REPO" --tag "$OLD" --title "Old nightly build" \
+            --notes-file notes.md --prerelease --latest=false
+          gh api -X DELETE "repos/$REPO/git/refs/tags/nightly"
