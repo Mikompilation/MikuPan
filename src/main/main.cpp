@@ -24,6 +24,7 @@
 #include "iop/adpcm/iopadpcm.h"
 #include "iop/iopmain.h"
 #include "mikupan/io/mikupan_controller.h"
+#include "mikupan/io/mikupan_finder_gyro.h"
 #include "mikupan/io/mikupan_file_c.h"
 #include "mikupan/io/mikupan_undub.h"
 #include "spdlog/spdlog.h"
@@ -166,6 +167,7 @@ SDL_AppResult SDL_AppIterate(void *appstate)
     MikuPan_Clear();
     MikuPan_StartFrameUi();
     MikuPan_LegacyMouseBeginFrame();
+    MikuPan_FinderGyroBeginFrame();
 
     if (!mikupan_game_initialized)
     {
