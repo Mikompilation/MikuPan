@@ -1,11 +1,14 @@
+#include "mikupan/mikupan_region.h"
 #ifndef MIKUPAN_MIKUPAN_FINDER_GYRO_H
 #define MIKUPAN_MIKUPAN_FINDER_GYRO_H
 
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_gamepad.h>
 
+MIKUPAN_NAMESPACE_BEGIN
+
 #ifdef __cplusplus
-extern "C" {
+MIKUPAN_EXTERN_C {
 #endif
 
 /*
@@ -97,5 +100,7 @@ void MikuPan_FinderGyroGetStatus(MikuPan_FinderGyroStatus* out);
 #ifdef __cplusplus
 }
 #endif
+
+MIKUPAN_NAMESPACE_END
 
 #endif//MIKUPAN_MIKUPAN_FINDER_GYRO_H
