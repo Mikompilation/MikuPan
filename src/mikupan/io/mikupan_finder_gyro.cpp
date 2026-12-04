@@ -1,3 +1,4 @@
+#include "mikupan/mikupan_region.h"
 #include "mikupan_finder_gyro.h"
 
 #include "mikupan/debug/mikupan_logging_c.h"
@@ -8,6 +9,8 @@
 #include <SDL3/SDL_stdinc.h>
 
 #include <cstring>
+
+MIKUPAN_NAMESPACE_BEGIN
 
 namespace
 {
@@ -256,7 +259,7 @@ void Sample(const float* w, Uint64 sample_ns)
 }
 }// namespace
 
-extern "C" {
+MIKUPAN_EXTERN_C {
 
 void MikuPan_FinderGyroSetGamepad(SDL_Gamepad* gamepad)
 {
@@ -483,3 +486,5 @@ void MikuPan_FinderGyroGetStatus(MikuPan_FinderGyroStatus* out)
 }
 
 }
+
+MIKUPAN_NAMESPACE_END
