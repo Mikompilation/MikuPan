@@ -115,9 +115,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        region:
-          - { name: US, eu: "OFF" }
-          - { name: EU, eu: "ON" }
         sys:
           - { os: windows-latest, shell: pwsh, name: windows }
           # Linux builds inside Valve's Steam Runtime 3 "sniper" SDK (Debian 11,
@@ -132,7 +129,7 @@ jobs:
         shell: ${{ matrix.sys.shell }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
-      ASSET: MikuPan_${{ matrix.region.name }}_${{ matrix.sys.name }}_${{ needs.version.outputs.tag }}.zip
+      ASSET: MikuPan_unified_${{ matrix.sys.name }}_${{ needs.version.outputs.tag }}.zip
 
     steps:
       - uses: actions/checkout@v4
@@ -166,7 +163,7 @@ jobs:
         shell: msys2 {0}
         run: |
           git config --global --add safe.directory '*'
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} -DBUILD_STATIC=${{ env.BUILD_STATIC }} -DMIKUPAN_COMPILE_SHADERS=OFF -DBUILD_EU_VERSION=${{ matrix.region.eu }} -DMIKUPAN_VERSION="$VERSION"
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} -DBUILD_STATIC=${{ env.BUILD_STATIC }} -DMIKUPAN_COMPILE_SHADERS=OFF -DMIKUPAN_VERSION="$VERSION"
           cmake --build build -j 12 --target MikuPan
 
       # The SDK already carries CMake, Ninja and every SDL development package.
@@ -178,7 +175,7 @@ jobs:
           CXX: g++-14
         run: |
           git config --global --add safe.directory '*'
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} -DMIKUPAN_COMPILE_SHADERS=OFF -DBUILD_EU_VERSION=${{ matrix.region.eu }} -DMIKUPAN_VERSION="$VERSION"
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} -DMIKUPAN_COMPILE_SHADERS=OFF -DMIKUPAN_VERSION="$VERSION"
           cmake --build build --target MikuPan
 
       # Guard the Steam Runtime 3 floor: newer GLIBC symbols or dynamic C++
@@ -190,7 +187,7 @@ jobs:
       - name: Build (macOS)
         if: ${{ matrix.sys.os == 'macos-latest' }}
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} -DBUILD_STATIC=${{ env.BUILD_STATIC }} -DMIKUPAN_COMPILE_SHADERS=OFF -DBUILD_EU_VERSION=${{ matrix.region.eu }} -DMIKUPAN_VERSION="$VERSION"
+          cmake -B build -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} -DBUILD_STATIC=${{ env.BUILD_STATIC }} -DMIKUPAN_COMPILE_SHADERS=OFF -DMIKUPAN_VERSION="$VERSION"
           cmake --build build --config ${{ env.BUILD_TYPE }} --target MikuPan
 
       - name: Zip Windows App
@@ -206,7 +203,7 @@ jobs:
       - name: Upload release zip
         uses: actions/upload-artifact@v4
         with:
-          name: release-${{ matrix.region.name }}-${{ matrix.sys.name }}
+          name: release-${{ matrix.sys.name }}
           if-no-files-found: error
           path: build/${{ env.ASSET }}
 
@@ -246,15 +243,15 @@ jobs:
             echo
             echo "## Downloads"
             echo
-            echo "| | US (NTSC-U) | EU (PAL) |"
-            echo "|---|---|---|"
-            echo "| Windows | \`MikuPan_US_windows_$TAG.zip\` | \`MikuPan_EU_windows_$TAG.zip\` |"
-            echo "| Steam Deck and Linux (Steam Runtime 3) | \`MikuPan_US_linux_$TAG.zip\` | \`MikuPan_EU_linux_$TAG.zip\` |"
-            echo "| macOS | \`MikuPan_US_macos_$TAG.zip\` | \`MikuPan_EU_macos_$TAG.zip\` |"
+            echo "| Platform | Download |"
+            echo "|---|---|"
+            echo "| Windows | \`MikuPan_unified_windows_$TAG.zip\` |"
+            echo "| Steam Deck and Linux (Steam Runtime 3) | \`MikuPan_unified_linux_$TAG.zip\` |"
+            echo "| macOS | \`MikuPan_unified_macos_$TAG.zip\` |"
             echo
-            echo "The game is not included. Copy \`IMG_HD.BIN\` and \`IMG_BD.BIN\` from your own Fatal Frame"
-            echo "disc next to the executable: the US build needs the NTSC-U (USA) disc and the EU build"
-            echo "the PAL (Europe) one. Japanese discs do not work."
+            echo "One build plays both Fatal Frame (NTSC-U) and Project Zero (PAL). The game is not"
+            echo "included: on first launch, pick a disc image (\`.iso\`) of your own copy, or its"
+            echo "\`IMG_HD.BIN\` and \`IMG_BD.BIN\`. Japanese discs do not work as the game data."
             echo
             if [ -n "$PREVIOUS" ]; then
               echo "**Full changelog:** https://github.com/$REPO/compare/$PREVIOUS...$TAG"
