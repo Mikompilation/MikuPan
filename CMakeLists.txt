@@ -418,11 +418,17 @@ set(MIKUPAN_GENERATED_DIR ${CMAKE_BINARY_DIR}/generated)
 set(MIKUPAN_VERSION_HEADER ${MIKUPAN_GENERATED_DIR}/mikupan_version.h)
 file(MAKE_DIRECTORY ${MIKUPAN_GENERATED_DIR})
 
+# The release workflow passes the version it is building; any other build reads it
+# from `git describe`.
+set(MIKUPAN_VERSION "" CACHE STRING
+        "Release number, e.g. 1.0.0; empty to take the version from git describe.")
+
 add_custom_target(mikupan_version
         COMMAND ${CMAKE_COMMAND}
         -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/cmake/mikupan_version.h.in
         -DDST=${MIKUPAN_VERSION_HEADER}
         -DGIT_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+        -DVERSION=${MIKUPAN_VERSION}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateVersion.cmake
         BYPRODUCTS ${MIKUPAN_VERSION_HEADER}
         COMMENT "Updating MikuPan build version info"
