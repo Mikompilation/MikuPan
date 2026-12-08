@@ -113,7 +113,7 @@ static int MikuPan_TryInitializeGame(void)
     return 1;
 }
 
-SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
+SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
 {
     SDL_AppResult result = MikuPan_Init();
     if (result != SDL_APP_CONTINUE)
