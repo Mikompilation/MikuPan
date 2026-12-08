@@ -50,7 +50,6 @@ void GetInverseMatrix(sceVu0FMATRIX inv, sceVu0FMATRIX org);
 void SetVU1HeaderShadow();
 void CalcVertexBufferShadow(u_int *prim);
 u_int* SetVUVNDataShadowModel(u_int *prim);
-void ShadowModelMesh(u_int *prim);
 void DrawShadowModelPrim(u_int *prim);
 void SetUpShadowModel();
 void DrawShadowModel(void *sgd_top, int pnum);

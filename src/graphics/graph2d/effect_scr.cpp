@@ -25,6 +25,8 @@
 #include "graphics/graph3d/gra3d.h"
 #include "graphics/graph3d/libsg.h"
 #include "graphics/graph3d/sglib.h"
+#include "graphics/graph3d/sgcam.h"
+#include "graphics/mov/movie.h"
 #include "main/glob.h"
 #include "mikupan/mikupan_rng.h"
 #include "mikupan/gameplay/mikupan_effect_compat.h"
@@ -542,7 +544,8 @@ void SubBlur(/* t2 10 */ int type, /* t3 11 */ u_char alpha, /* f12 50 */ float 
 	/* f1 39 */ float fx;
 	/* f0 38 */ float fy;
     
-    if ((plyr_wrk.sta & 1) && (efcnt[12].dat.uc8[0] != 0))
+    if (MikuPan_IsMoviePlaying() ||
+        ((plyr_wrk.sta & 1) && (efcnt[12].dat.uc8[0] != 0)))
     {
         return;
     }
@@ -592,7 +595,7 @@ void SubBlur(/* t2 10 */ int type, /* t3 11 */ u_char alpha, /* f12 50 */ float 
         sd.g_GsTex0.TBP0 = (sys_wrk.count % 2) * TBP_0x8c0;
     }
     
-    SetTexDirect(&sd, 1);
+    SetTexDirect(&sd, 1, eff_blur_off == 0);
 }
 
 void SetBlur(/* s0 16 */ EFFECT_CONT *ec)
@@ -3116,37 +3119,23 @@ void SetOverRap(/* s0 16 */ EFFECT_CONT *ec)
 
 void SetForcusDepth(/* 0xe0(sp) */ EFFECT_CONT *ec)
 {
-	/* s5 21 */ int i;
-	/* 0x0(sp) */ int zi[2];
-	/* 0x10(sp) */ float bai[2] = { 1.5f, 2.2f };
-	/* 0x20(sp) */ sceVu0FMATRIX wlm;
-	/* 0x60(sp) */ sceVu0FMATRIX slm;
-	/* 0xa0(sp) */ sceVu0FVECTOR vt = { 0.0f, 0.0f, 0.0f, 1.0f };
-	/* 0xb0(sp) */ sceVu0FVECTOR vtw;
-	/* 0xc0(sp) */ sceVu0FVECTOR vtww;
-	/* 0xd0(sp) */ sceVu0IVECTOR ivec;
-    
-    for (i = 0; i < 2; i++)
+    constexpr float distance_scale[] = {1.5f, 2.2f};
+    float depth[2];
+    const auto& view = nowcamera ? *nowcamera : camera;
+    auto& world_clip = *reinterpret_cast<sceVu0FMATRIX*>(MikuPan_GetWorldClipView());
+    for (int i = 0; i < 2; ++i)
     {
-        vtww[0] = (camera.i[0] - camera.p[0]) * bai[i] + camera.p[0];
-        vtww[1] = (camera.i[1] - camera.p[1]) * bai[i] + camera.p[1];
-        vtww[2] = (camera.i[2] - camera.p[2]) * bai[i] + camera.p[2];
-        vtww[3] = 1.0f;
-
-        sceVu0UnitMatrix(wlm);
-        
-        wlm[0][0] = wlm[1][1] = wlm[2][2] = 25.0f;
-
-        sceVu0TransMatrix(wlm, wlm, vtww);
-        sceVu0MulMatrix(slm, SgWSMtx, wlm);
-        sceVu0RotTransPers(ivec, slm, vt, 0);
-
-        zi[i] = ivec[2];
+        sceVu0FVECTOR point = {
+            view.p[0] + (view.i[0] - view.p[0]) * distance_scale[i],
+            view.p[1] + (view.i[1] - view.p[1]) * distance_scale[i],
+            view.p[2] + (view.i[2] - view.p[2]) * distance_scale[i],
+            1.0f,
+        };
+        sceVu0FVECTOR clip;
+        sceVu0ApplyMatrix(clip, world_clip, point);
+        depth[i] = clip[3] > 0.0f ? fmaxf(-1.0f, fminf(clip[2] / clip[3], 1.0f)) : 1.0f;
     }
-    
-    LocalCopyLtoL((sys_wrk.count & 1) * 0x8c0, 0x1a40);
-    SetScreenDSlide(0x1a40, 1, 0x40, 0.0f, 1.0f, zi[1]);
-    SetScreenDSlide(0x1a40, 1, 0x28, 0.0f, 1.0f, zi[0]);
+    DrawDepthFocus(depth[0], depth[1]);
 
     if (ec->dat.uc8[1] & 1)
     {

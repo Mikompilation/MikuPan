@@ -181,6 +181,7 @@ void initMov(char *bsfilename);
 void ErrMessage(char *message);
 void proceedAudio();
 int MoviePlay(int scene_no);
+bool MikuPan_IsMoviePlaying();
 void MovieTest(int scene_no);
 int PadSyncCallback2();
 void movVblankPad();

@@ -1075,13 +1075,10 @@ static int MikuPan_IsPs2NamedFeedbackCopyAddress(int addr)
     return addr == 0x1a40;
 }
 
-static int g_force_feedback_screen_copy_source = 0;
-
-static unsigned int MikuPan_GetScreenCopySourceTexture(sceGsTex0 *tex)
+static unsigned int MikuPan_GetScreenCopySourceTexture(sceGsTex0 *tex, bool use_feedback)
 {
     if (tex != NULL &&
-        (g_force_feedback_screen_copy_source ||
-         MikuPan_IsPs2DisplayedFramebufferAddress(tex->TBP0)))
+        (use_feedback || MikuPan_IsPs2DisplayedFramebufferAddress(tex->TBP0)))
     {
         unsigned int feedback = MikuPan_GetSceneFeedbackTextureId(0);
         if (feedback != 0)
@@ -1094,11 +1091,12 @@ static unsigned int MikuPan_GetScreenCopySourceTexture(sceGsTex0 *tex)
      * is just a named live screen copy used by haze/menu/loading paths.
      * DO NOT assume every 0x1A40 texture is feedback history.
      *
-     * Effect-specific feedbacks can opt in with g_force_feedback_screen_copy_source. */
+     * Effects that sample the previous scene can request it explicitly. */
     return render_back_msaa.texture.id;
 }
 
-static int MikuPan_UpdateScreenCopyTexture(sceGsTex0 *tex)
+static int MikuPan_UpdateScreenCopyTexture(sceGsTex0 *tex, bool use_feedback = false,
+                                          unsigned int source_override = 0)
 {
     int texture_w;
     int texture_h;
@@ -1118,7 +1116,9 @@ static int MikuPan_UpdateScreenCopyTexture(sceGsTex0 *tex)
         return 0;
     }
 
-    source_texture = MikuPan_GetScreenCopySourceTexture(tex);
+    source_texture = source_override != 0
+        ? source_override
+        : MikuPan_GetScreenCopySourceTexture(tex, use_feedback);
     if (source_texture == 0)
     {
         return 0;
@@ -1484,27 +1484,30 @@ int MikuPan_RenderEnemyOutScreenCaptureTriangles(int slot,
 }
 
 
-void MikuPan_RenderScreenCopyTriangles3DDirectUvGSAlpha(sceGsTex0 *tex,
+bool MikuPan_RenderScreenCopyTriangles3DDirectUvGSAlpha(sceGsTex0 *tex,
                                                         float *buffer,
                                                         int vertex_count,
                                                         int depth_mode,
-                                                        unsigned long gs_alpha)
+                                                        u_long gs_alpha,
+                                                        bool refresh_copy,
+                                                        bool use_previous_blur_frame)
 {
-    if (vertex_count <= 0)
+    if (vertex_count <= 0 || MikuPan_ArePhotoCaptureScreenCopyEffectsSuppressed())
     {
-        return;
-    }
-
-    if (MikuPan_ArePhotoCaptureScreenCopyEffectsSuppressed())
-    {
-        return;
+        return false;
     }
 
     MikuPan_FlushTexturedSpriteBatch();
 
-    if (!MikuPan_UpdateScreenCopyTexture(tex))
+    if (refresh_copy)
     {
-        return;
+        const unsigned int previous = use_previous_blur_frame
+            ? MikuPan_RequestPreviousBlurFrame() : 0;
+        const unsigned int source = previous != 0 ? previous : render_back_msaa.texture.id;
+        if (!MikuPan_UpdateScreenCopyTexture(tex, false, source))
+        {
+            return false;
+        }
     }
 
     MIKUPAN_PERF_SCOPE(PERF_SECT_SPRITE_RENDER);
@@ -1542,8 +1545,8 @@ void MikuPan_RenderScreenCopyTriangles3DDirectUvGSAlpha(sceGsTex0 *tex,
     MikuPan_TimedDrawArrays(GL_TRIANGLES, 0, vertex_count);
     MikuPan_PerfDrawCall();
     MikuPan_RestoreParticleTriangleState();
+    return true;
 }
-
 
 typedef enum MikuPan_ScreenCopyScreenPosMode
 {
@@ -1699,11 +1702,12 @@ void MikuPan_RenderScreenCopyTriangles3DScreenPosGSAlpha(sceGsTex0 *tex,
 }
 
 
-void MikuPan_RenderScreenCopyTriangles3DFeedbackModulate(sceGsTex0 *tex,
-                                                         float *buffer,
-                                                         int vertex_count,
-                                                         int depth_mode,
-                                                         MikuPan_GPUBlendMode blend_mode)
+void MikuPan_RenderScreenCopyTriangles3DModulate(sceGsTex0 *tex,
+                                                 float *buffer,
+                                                 int vertex_count,
+                                                 int depth_mode,
+                                                 MikuPan_GPUBlendMode blend_mode,
+                                                 bool use_feedback)
 {
     if (vertex_count <= 0)
     {
@@ -1717,13 +1721,10 @@ void MikuPan_RenderScreenCopyTriangles3DFeedbackModulate(sceGsTex0 *tex,
 
     MikuPan_FlushTexturedSpriteBatch();
 
-    g_force_feedback_screen_copy_source = 1;
-    if (!MikuPan_UpdateScreenCopyTexture(tex))
+    if (!MikuPan_UpdateScreenCopyTexture(tex, use_feedback))
     {
-        g_force_feedback_screen_copy_source = 0;
         return;
     }
-    g_force_feedback_screen_copy_source = 0;
 
     MIKUPAN_PERF_SCOPE(PERF_SECT_SPRITE_RENDER);
     MikuPan_SetCurrentShaderProgram(HEAT_HAZE_SHADER);

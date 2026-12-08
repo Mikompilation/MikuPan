@@ -18,8 +18,7 @@ float4 main(PSInput input) : SV_Target0
     float2 src_uv;
     float2 dst_uv;
     bool resolve_deform = false;
-    bool feedback_modulate = false;
-    bool screen_pos_modulate = false;
+    bool modulate = false;
 
     if (uFlags2.w == 1)
     {
@@ -53,7 +52,7 @@ float4 main(PSInput input) : SV_Target0
             uFramebufferUvOffset.xy,
             uFramebufferContentUvMax.xy);
         dst_uv = src_uv;
-        feedback_modulate = true;
+        modulate = true;
     }
     else if (uFlags2.w == 4)
     {
@@ -62,15 +61,13 @@ float4 main(PSInput input) : SV_Target0
                                  0.0.xx, 1.0.xx);
         src_uv = screen_uv;
         dst_uv = screen_uv;
-        screen_pos_modulate = true;
+        modulate = true;
     }
     else if (uFlags2.w == 5)
     {
-        float2 screen_uv = clamp(float2(input.position.x / uRenderSize.x,
-                                        input.position.y / uRenderSize.y),
-                                 0.0.xx, 1.0.xx);
         src_uv = clamp(input.vUVData.xy, 0.0.xx, 1.0.xx);
-        dst_uv = screen_uv;
+        dst_uv = src_uv;
+        modulate = true;
     }
     else
     {
@@ -85,16 +82,15 @@ float4 main(PSInput input) : SV_Target0
     }
 
     float3 src = uTexture.Sample(uTextureSampler, src_uv).rgb;
-    float3 dst = uTexture.Sample(uTextureSampler, dst_uv).rgb;
-
     float3 out_rgb;
 
-    if (feedback_modulate || screen_pos_modulate)
+    if (modulate)
     {
         out_rgb = src * input.uColor.rgb;
     }
     else
     {
+        float3 dst = uTexture.Sample(uTextureSampler, dst_uv).rgb;
         float color_strength = max(max(input.uColor.r, input.uColor.g), input.uColor.b);
         float refract_strength = clamp(color_strength, 0.0, 1.0);
         float3 refracted = lerp(dst, src, refract_strength);

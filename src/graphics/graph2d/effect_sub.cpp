@@ -190,9 +190,9 @@ static void EffectSubWriteNativeScreenCopyVertex(
     dst[1] = v;
     dst[2] = 0.0f;
     dst[3] = 0.0f;
-    dst[4] = MikuPan_ConvertScaleColor(EffectSubClampColor(r));
-    dst[5] = MikuPan_ConvertScaleColor(EffectSubClampColor(g));
-    dst[6] = MikuPan_ConvertScaleColor(EffectSubClampColor(b));
+    dst[4] = EffectSubClampColor(r) / 128.0f;
+    dst[5] = EffectSubClampColor(g) / 128.0f;
+    dst[6] = EffectSubClampColor(b) / 128.0f;
     dst[7] = MikuPan_ConvertScaleColor(EffectSubClampColor(a));
     dst[8] = ndc[0];
     dst[9] = ndc[1];
@@ -446,41 +446,25 @@ static void EffectSubRenderTexturedSpriteQuad(
     EffectSubRenderTexturedSpriteVertices(tex, &vertices[0][0], 0);
 }
 
-static void EffectSubRenderNativeScreenCopyQuadGSAlpha(
-    sceGsTex0 *tex,
-    float x0,
-    float y0,
-    float x1,
-    float y1,
-    float z,
-    int r,
-    int g,
-    int b,
-    int a,
-    u_long gs_alpha)
+static bool EffectSubRenderNativeScreenCopyQuadGSAlpha(
+    sceGsTex0 *tex, const float quad[4][12], int depth_mode, u_long gs_alpha,
+    bool refresh_copy = true, bool use_previous_blur_frame = false)
 {
     static const int indices[6] = {0, 1, 2, 2, 1, 3};
-    float quad[4][12];
     float triangles[6][12];
-    int i;
-    int j;
 
-    EffectSubWriteNativeScreenCopyVertex(quad[0], 0.0f, 0.0f, x0, y0, z, r, g, b, a);
-    EffectSubWriteNativeScreenCopyVertex(quad[1], 1.0f, 0.0f, x1, y0, z, r, g, b, a);
-    EffectSubWriteNativeScreenCopyVertex(quad[2], 0.0f, 1.0f, x0, y1, z, r, g, b, a);
-    EffectSubWriteNativeScreenCopyVertex(quad[3], 1.0f, 1.0f, x1, y1, z, r, g, b, a);
-
-    for (i = 0; i < 6; i++)
+    for (int i = 0; i < 6; i++)
     {
         const float *src = quad[indices[i]];
-        for (j = 0; j < 12; j++)
+        for (int j = 0; j < 12; j++)
         {
             triangles[i][j] = src[j];
         }
     }
 
-    MikuPan_RenderScreenCopyTriangles3DDirectUvGSAlpha(
-        tex, &triangles[0][0], 6, 1, gs_alpha);
+    return MikuPan_RenderScreenCopyTriangles3DDirectUvGSAlpha(
+        tex, &triangles[0][0], 6, depth_mode, gs_alpha,
+        refresh_copy, use_previous_blur_frame);
 }
 
 static void EffectSubConvertGSPointToNDC(const sceVu0IVECTOR ivec, float ndc[2])
@@ -2073,18 +2057,14 @@ void SetTexDirectS(int pri, SPRITE_DATA *sd, int atype) {
 
         if (atype == 0 && EffectSubIsLiveFramebufferTexture(&render_tex))
         {
+            const float z = EffectSubConvertSpriteDepthToNDC(mz);
+            float quad[4][12];
+            EffectSubWriteNativeScreenCopyVertex(quad[0], 0.0f, 0.0f, mx, my, z, 0x80, 0x80, 0x80, malp);
+            EffectSubWriteNativeScreenCopyVertex(quad[1], 1.0f, 0.0f, mx + mszw, my, z, 0x80, 0x80, 0x80, malp);
+            EffectSubWriteNativeScreenCopyVertex(quad[2], 0.0f, 1.0f, mx, my + mszh, z, 0x80, 0x80, 0x80, malp);
+            EffectSubWriteNativeScreenCopyVertex(quad[3], 1.0f, 1.0f, mx + mszw, my + mszh, z, 0x80, 0x80, 0x80, malp);
             EffectSubRenderNativeScreenCopyQuadGSAlpha(
-                &render_tex,
-                mx,
-                my,
-                mx + mszw,
-                my + mszh,
-                EffectSubConvertSpriteDepthToNDC(mz),
-                0x80,
-                0x80,
-                0x80,
-                malp,
-                gs_alpha);
+                &render_tex, quad, MIKUPAN_DEPTH_ALWAYS, gs_alpha);
         }
         else
         {
@@ -2610,7 +2590,7 @@ void SetTexDirect2(int pri, SPRITE_DATA *sd, DRAW_ENV *de, sceVu0FVECTOR *v)
     pbuf[ndpkt++].ui32[3] = 0;
 }
 
-void SetTexDirect(SPRITE_DATA *sd, int atype)
+void SetTexDirect(SPRITE_DATA *sd, int atype, bool use_previous_frame)
 {
 	int i;
 	float xx[4];
@@ -2823,14 +2803,10 @@ void SetTexDirect(SPRITE_DATA *sd, int atype)
 
     pbuf[ndpkt].ul64[0] = SCE_GS_SET_TEX1(1, 0, SCE_GS_LINEAR, SCE_GS_LINEAR_MIPMAP_LINEAR, 0, 0, 0);
     pbuf[ndpkt++].ul64[1] = SCE_GS_TEX1_1;
-    if (atype != 0)
-    {
-        pbuf[ndpkt].ul64[0] = SCE_GS_SET_ALPHA_1(SCE_GS_ALPHA_CS, SCE_GS_ALPHA_CD, SCE_GS_ALPHA_FIX, SCE_GS_ALPHA_CD, malp);
-    }
-    else
-    {
-        pbuf[ndpkt].ul64[0] = SCE_GS_SET_ALPHA_1(SCE_GS_ALPHA_CS, SCE_GS_ALPHA_CD, SCE_GS_ALPHA_EQUAL, SCE_GS_ALPHA_CS, 0);
-    }
+    const u_long gs_alpha = atype != 0
+        ? SCE_GS_SET_ALPHA_1(SCE_GS_ALPHA_CS, SCE_GS_ALPHA_CD, SCE_GS_ALPHA_FIX, SCE_GS_ALPHA_CD, malp)
+        : SCE_GS_SET_ALPHA_1(SCE_GS_ALPHA_CS, SCE_GS_ALPHA_CD, SCE_GS_ALPHA_EQUAL, SCE_GS_ALPHA_CS, 0);
+    pbuf[ndpkt].ul64[0] = gs_alpha;
     pbuf[ndpkt++].ul64[1] = SCE_GS_ALPHA_1;
     
     pbuf[ndpkt].ul64[0] = SCE_GS_SET_CLAMP(0, 0, 0, 0, 0, 0);
@@ -2854,48 +2830,39 @@ void SetTexDirect(SPRITE_DATA *sd, int atype)
         | SCE_GS_UV    << (4 * 7) 
         | (u_long)SCE_GS_XYZF2 << (4 * 8);
 
-    float x0 = mx;
-    float x1 = x0 + mszw;
-
-    float y0 = my;
-    float y1 = y0 + mszh;
-
-    float texture_w = (float)(1 << mikupan_texture_load->TW);
-    float texture_h = (float)(1 << mikupan_texture_load->TH);
-    float u0 = 8.0f / (texture_w * 16.0f);
-    float v0 = 8.0f / (texture_h * 16.0f);
-    float u1 = ((float)tw - 8.0f) / (texture_w * 16.0f);
-    float v1 = ((float)th - 8.0f) / (texture_h * 16.0f);
-
-    float vertices[4][12] = {
-        /// UV,               COLOUR,                                                                                  POS
-        {u0, v0, 0.0f, 0.0f, (float)r/128.0f, (float)g/128.0f, (float)b/128.0f, MikuPan_ConvertScaleColor(128), x0, y0, gl_z, 1.0f, }, // top-left
-        {u1, v0, 0.0f, 0.0f, (float)r/128.0f, (float)g/128.0f, (float)b/128.0f, MikuPan_ConvertScaleColor(128), x1, y0, gl_z, 1.0f, }, // top-right
-        {u0, v1, 0.0f, 0.0f, (float)r/128.0f, (float)g/128.0f, (float)b/128.0f, MikuPan_ConvertScaleColor(128), x0, y1, gl_z, 1.0f, }, // bottom-left
-        {u1, v1, 0.0f, 0.0f, (float)r/128.0f, (float)g/128.0f, (float)b/128.0f, MikuPan_ConvertScaleColor(128), x1, y1, gl_z, 1.0f, }, // bottom-right
-    };
+    const bool native_screen_copy = EffectSubIsLiveFramebufferTexture(mikupan_texture_load);
+    const float texture_w = (float)(1 << mikupan_texture_load->TW);
+    const float texture_h = (float)(1 << mikupan_texture_load->TH);
+    const float source_w = native_screen_copy ? float(SCR_WIDTH) : texture_w;
+    const float source_h = native_screen_copy ? float(SCR_HEIGHT) : texture_h;
+    const float u[2] = {0.5f / source_w, ((float)tw / 16.0f - 0.5f) / source_w};
+    const float v[2] = {0.5f / source_h, ((float)th / 16.0f - 0.5f) / source_h};
+    constexpr int corner_order[] = {0, 2, 1, 3};
+    float vertices[4][12];
 
     for (i = 0; i < 4; i++)
     {
-        MikuPan_ConvertPs2HalfScreenCoordToNDCMaintainAspectRatio(&vertices[i][8],
-            (float)MikuPan_GetWindowWidth(), (float)MikuPan_GetWindowHeight(),
-            vertices[i][8], vertices[i][9]);
+        const int corner = corner_order[i];
+        // The GS packet and host quad use the same rotated corners.
+        const float x = xx[corner] / 16.0f - 2048.0f;
+        const float y = (yy[corner] / 16.0f - 2048.0f) * div;
+        EffectSubWriteNativeScreenCopyVertex(
+            vertices[i], u[i & 1], v[i >> 1], x, y, gl_z, r, g, b, 0x80);
     }
 
-    EffectSubApplyScreenEffectPresentationFixes(
-        mikupan_texture_load, &vertices[0][0], 4,
-        EffectSubIsNominalFullscreenRect(x0, y0, x1, y1));
-
-    if (atype != 0)
+    if (native_screen_copy)
     {
-        EffectSubRenderTexturedSpriteVerticesGSAlpha(
-            mikupan_texture_load, &vertices[0][0], 1,
-            SCE_GS_SET_ALPHA_1(SCE_GS_ALPHA_CS, SCE_GS_ALPHA_CD,
-                               SCE_GS_ALPHA_FIX, SCE_GS_ALPHA_CD, malp), 0);
+        EffectSubRenderNativeScreenCopyQuadGSAlpha(
+            mikupan_texture_load, vertices, MIKUPAN_DEPTH_ALWAYS, gs_alpha,
+            true, use_previous_frame);
     }
     else
     {
-        EffectSubRenderTexturedSpriteVertices(mikupan_texture_load, &vertices[0][0], 1);
+        EffectSubApplyScreenEffectPresentationFixes(
+            mikupan_texture_load, &vertices[0][0], 4,
+            mang == 0.0f && EffectSubIsNominalFullscreenRect(mx, my, mx + mszw, my + mszh));
+        EffectSubRenderTexturedSpriteVerticesGSAlpha(
+            mikupan_texture_load, &vertices[0][0], 0, gs_alpha, 0);
     }
 
     pbuf[ndpkt].ui32[0] = r;
@@ -2944,92 +2911,43 @@ void SetTexDirect(SPRITE_DATA *sd, int atype)
     pbuf[ndpkt++].ui32[3] = 0;
 }
 
-void SetScreenDSlide(int addr, int type, int alpha, float ang, float scl, int z)
+void DrawDepthFocus(float near_depth, float far_depth)
 {
-    SPRITE_DATA sd = {
-        .g_GsTex0 = {
-            .TBP0 = 0,
-            .TBW = 10,
-            .PSM = 0,
-            .TW = 10,
-            .TH = 8,
-            .TCC = 1,
-            .TFX = 0,
-            .CBP = 0,
-            .CPSM = 0,
-            .CSM = 0,
-            .CSA = 0,
-            .CLD = 1,
-        },
-        .g_nTexSizeW = 640,
-        .g_nTexSizeH = 224,
-        .g_bMipmapLv = 0,
-        .g_GsMiptbp1 = 0,
-        .g_GsMiptbp2 = 0,
-        .pos_x = -320.5f,
-        .pos_y = -224.5f,
-        .pos_z = 0,
-        .size_w = 640.0f,
-        .size_h = 448.0f,
-        .scale_w = 1.0f,
-        .scale_h = 1.0f,
-        .clamp_u = 0,
-        .clamp_v = 0,
-        .rot_center = 0,
-        .angle = 0.0f,
-        .r = 128,
-        .g = 128,
-        .b = 128,
-        .alpha = 128,
-        .mask = 0,
-    };
-    // FIXME
-    DRAW_ENV de = {
-        .tex1 = 0x161,
-        .alpha = 0x8000000064,
-        .zbuf = 0x10100008c,
-        .test = 0x5000d,
-        .clamp = 0,
-        .prim = 0x50ab400000008001,
-    };
+    sceGsTex0 source{};
+    source.TBP0 = 0x1a40;
+    source.TBW = SCR_WIDTH / 64;
+    source.PSM = SCE_GS_PSMCT32;
+    source.TW = 10;
+    source.TH = 8;
 
-    switch(type) 
+    float half_w, half_h;
+    MikuPan_GetFullScreenHalfExtent(&half_w, &half_h);
+    constexpr float u_inset = 0.5f / SCR_WIDTH;
+    constexpr float v_inset = 0.5f / SCR_HEIGHT;
+    constexpr u_long gs_alpha = SCE_GS_SET_ALPHA_1(
+        SCE_GS_ALPHA_CS, SCE_GS_ALPHA_CD, SCE_GS_ALPHA_FIX, SCE_GS_ALPHA_CD, 0x80);
+
+    float quad[4][12];
+    EffectSubWriteNativeScreenCopyVertex(
+        quad[0], u_inset, v_inset, -half_w - 0.5f, -half_h, far_depth, 0x80, 0x80, 0x80, 0x40);
+    EffectSubWriteNativeScreenCopyVertex(
+        quad[1], 1.0f - u_inset, v_inset, half_w - 0.5f, -half_h, far_depth, 0x80, 0x80, 0x80, 0x40);
+    EffectSubWriteNativeScreenCopyVertex(
+        quad[2], u_inset, 1.0f - v_inset, -half_w - 0.5f, half_h, far_depth, 0x80, 0x80, 0x80, 0x40);
+    EffectSubWriteNativeScreenCopyVertex(
+        quad[3], 1.0f - u_inset, 1.0f - v_inset, half_w - 0.5f, half_h, far_depth, 0x80, 0x80, 0x80, 0x40);
+
+    // The GS copied the scene once, then drew both shifted quads without writing depth.
+    if (EffectSubRenderNativeScreenCopyQuadGSAlpha(&source, quad, MIKUPAN_DEPTH_LEQUAL, gs_alpha))
     {
-        case 0:
-            sd.pos_x = -320.5f;
-            sd.pos_y = -224.5f;
-            break;
-        case 1:
-            sd.pos_x = -320.5f;
-            sd.pos_y = -224.0f;
-            break;
-        case 2:
-            sd.pos_x = -320.0f;
-            sd.pos_y = -224.0f;
-            break;
-        case 3:
-            sd.pos_x = -320.0f;
-            sd.pos_y = -223.5f;
-            break;
-        case 4:
-            sd.pos_x = -319.5f;
-            sd.pos_y = -223.5f;
-            break;
-        case 5:
-            sd.pos_x = -319.5f;
-            sd.pos_y = -223.0f;
-            break;
+        for (auto& vertex : quad)
+        {
+            vertex[7] = MikuPan_ConvertScaleColor(0x28);
+            vertex[10] = near_depth;
+        }
+        EffectSubRenderNativeScreenCopyQuadGSAlpha(
+            &source, quad, MIKUPAN_DEPTH_LEQUAL, gs_alpha, false);
     }
-    
-    sd.alpha = alpha;
-    sd.angle = ang;
-    sd.rot_center = 1;
-    sd.g_GsTex0.TBP0 = addr;
-    sd.scale_w = scl;
-    sd.scale_h = scl;
-    sd.pos_z = z;
-    
-    SetTexDirectS2(0, &sd, &de, 0);
 }
 
 void SetScreenZ(int addr)

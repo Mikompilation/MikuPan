@@ -60,8 +60,6 @@ u_char SubPartsDeform2(EFFECT_CONT *ec, u_char num, int page, int sbj, float scl
 int GetCornHitCheck(float *bpos, float power);
 int GetCornHitCheck2(float *bpos, float power, float *rrate, float *lrate);
 void SetRenzFlare(EFFECT_CONT *ec);
-void SetStarRay(float *bpos, int tp, float sc, int num, float aang);
-void SetStarRay(float *bpos, int tp, float sc, int num, float aang);
 void _SetPartsDeformSTQRegs(sceVu0FVECTOR *params);
 void _CalcParstDeformSTQ(float *stq, float *vt);
 void SetNegaCircle(EFFECT_CONT *ec); /// Initially not there
