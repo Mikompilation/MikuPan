@@ -206,27 +206,24 @@ to retain changes. Effects and screen captures keep their original filtering.
 
 # Releases
 Builds are published as numbered releases (`vMAJOR.MINOR.PATCH`), which replace
-the old nightly build. Pushes to `main` do not release. Once a week (Sundays,
-12:00 UTC) `.github/workflows/Release.yml` checks `main`: if anything that
-ships (`src/`, `sdk/`, `vu1/`, `iop_orig/`, `resources/`, `extern/`, `cmake/`,
-`CMakeLists.txt`) changed since the last release, it takes the highest
-`vX.Y.Z` tag, adds one (`v0.0.1` first), builds the one executable, which plays
-both the NTSC-U and PAL releases, for Windows, Linux and macOS, and publishes
-the zips under the new tag. A week of only docs and tooling changes releases
-nothing, and a failed build leaves its number unused.
+the old nightly build. Releases are manual only: pushes to `main` are built and
+checked but never released. To release, run the workflow by hand
+(**Actions → Release → Run workflow**): `.github/workflows/Release.yml` takes
+the highest `vX.Y.Z` tag, adds one to the patch number (`v0.0.1` first), builds
+the one executable, which plays both the NTSC-U and PAL releases, for Windows,
+Linux and macOS, and publishes the zips under the new tag. A failed build
+publishes nothing and leaves its number unused.
 
-Run the workflow by hand (**Actions → Release → Run workflow**) to:
+When you start it you can also:
 
-- release now instead of waiting for the weekly run;
 - raise the minor or major number instead (**bump**);
 - release exactly the version you type (**version**, e.g. `1.0.0`), whatever the
   count says. A version with a label (`1.0.0-rc.1`) is published as a
   pre-release, and the count carries on from the last plain `vX.Y.Z`.
 
-A manual run releases `main` only. Releases run one at a time, and GitHub keeps
-only one run waiting: a weekly run that starts while a release is building
-replaces a manual run that is still waiting, so start that one again once it
-shows as cancelled.
+A run releases `main` only. Releases run one at a time: a run started while
+another is building waits for it, and GitHub keeps only one run waiting, so a
+newer one replaces it.
 
 Each release lists the **Additions** and **Fixes** since the one before, one
 line per commit. A commit is sorted by its subject: one that starts with *Fix*,
