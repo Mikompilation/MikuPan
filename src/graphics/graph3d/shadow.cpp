@@ -473,7 +473,7 @@ static float *GetPreparedShadowPositions(u_int *vuvn_prim, u_int *write_p)
     return (float *) (write_p - ((int) vh->vnum * 4));
 }
 
-void ShadowModelMesh(u_int *prim)
+static void ShadowModelMesh(u_int *prim, SgCOORDUNIT *coordinate)
 {
     int mtype;
     u_int *read_p;
@@ -488,13 +488,19 @@ void ShadowModelMesh(u_int *prim)
     switch (mtype & (0x1 | 0x2 | 0x10 | 0x40 | 0x80))
     {
         case 0:
+        {
             read_p = SetVUVNDataShadowModel(vuvnprim);
             if (read_p == NULL)
             {
                 break;
             }
 
-            MikuPan_RenderShadowSilhouettePrepared(vuvnprim, prim, GetPreparedShadowPositions(vuvnprim, read_p));
+            // VUVN type 0 contains unique vertices in the coordinate block's local space.
+            const auto* vuvn = reinterpret_cast<const VUVN_PRIM*>(&vuvnprim[2]);
+            sceVu0FVECTOR *local_to_world =
+                vuvn->vtype == 0 && coordinate ? coordinate->lwmtx : nullptr;
+            MikuPan_RenderShadowSilhouettePrepared(
+                vuvnprim, prim, GetPreparedShadowPositions(vuvnprim, read_p), local_to_world);
 
             read_p[0] = 0x14000000 | ((u_int) SHADOWDRAWTYPE0 >> 3);
             read_p[1] = 0x17000000;
@@ -505,6 +511,7 @@ void ShadowModelMesh(u_int *prim)
             AppendDmaBuffer(tmp[4] + 3);
             FlushModel(0);
             break;
+        }
         case 2:
             //mesh_read_p = SetVUVNData(vuvnprim);
             read_p = SetVUVNDataShadowModel(vuvnprim);
@@ -566,6 +573,7 @@ void ShadowModelMesh(u_int *prim)
 void DrawShadowModelPrim(u_int *prim)
 {
     u_int *read_p;
+    SgCOORDUNIT *coordinate = nullptr;
 
     if (prim == NULL)
     {
@@ -580,7 +588,7 @@ void DrawShadowModelPrim(u_int *prim)
                 vuvnprim = prim;
                 break;
             case 1:
-                ShadowModelMesh(prim);
+                ShadowModelMesh(prim, coordinate);
                 break;
             case 3:
                 if (prim[3] != 0)
@@ -599,10 +607,11 @@ void DrawShadowModelPrim(u_int *prim)
                 }
                 break;
             case 4:
+                coordinate = &lcp[prim[2]];
                 read_p = (u_int *) getObjWrk();
                 if (MikuPan_IsShadowEnabled())
                 {
-                    MikuPan_SetModelTransformMatrix(lcp[prim[2]].lwmtx);
+                    MikuPan_SetModelTransformMatrix(coordinate->lwmtx);
                 }
 
                 read_p[0] = 0;
@@ -611,7 +620,7 @@ void DrawShadowModelPrim(u_int *prim)
                 read_p[3] = 0x6c040008;
 
                 _MulMatrix(*(sceVu0FMATRIX *) &read_p[4], SgWSMtx,
-                           lcp[prim[2]].lwmtx);
+                           coordinate->lwmtx);
                 AppendDmaBuffer(5);
                 break;
         }

@@ -20,12 +20,14 @@
 #include "graphics/graph3d/sglib.h"
 #include "main/glob.h"
 #include "mikupan/debug/mikupan_logging_c.h"
+#include "mikupan/gameplay/mikupan_point_depth.h"
 #include "mikupan/mikupan_utils.h"
 #include "mikupan/rendering/mikupan_renderer.h"
 #include "mikupan/rendering/mikupan_shader.h"
 #include "mikupan/ui/mikupan_ui_debug.h"
 
 #include <math.h>
+#include <cmath>
 
 /*
  * VU0 register emulation for SubPartsDeform1 / MakePartsDeformPacket.
@@ -1926,298 +1928,160 @@ int GetCornHitCheck2(float *bpos, float power, float *rrate, float *lrate)
     return 0;
 }
 
-void SetRenzFlare(EFFECT_CONT *ec)
+static void DrawStarRay(const float *center, float strength, int ray_count, float angle)
 {
-    static float f1bk = 0.0f;
-    sceVu0FMATRIX wlm;
-    sceVu0FMATRIX slm;
-    sceVu0FMATRIX fslm;
-    sceVu0FVECTOR tpos;
-    sceVu0FVECTOR pos1;
-    sceVu0FVECTOR pos2;
-    sceVu0FVECTOR vpos;
-    sceVu0FVECTOR trot;
-    sceVu0FVECTOR wppos = { 0.0f, 0.0f, 0.0f, 1.0f };
-    float t1rot_x;
-    float t2rot_x;
-    float t1rot_y;
-    float t2rot_y;
-    float f1;
-    float f2;
-    float rx;
-    float ry;
-    float mx;
-    float my;
-    float ang;
-    int i;
-    int ok;
-    int tp;
-    u_int ui;
-    #include "data/efrenz.h" // EFRENZ efrenz[9];
-    static sceGsStoreImage gs_simage1;
-    Q_WORDDATA q;
-    int n1;
-    int n2;
+    constexpr float ray_vertices[4][3] = {
+        {0.0f, 4.0f, 0.0f},
+        {0.0f, 0.0f, 28.0f},
+        {-100.0f, 0.0f, 0.0f},
+        {0.0f, -4.0f, 0.0f},
+    };
+    constexpr int triangle_indices[] = {0, 1, 2, 2, 1, 3};
+    const float red = MikuPan_ConvertColorFloat(monochrome_mode ? 0xda : 0xff);
+    const float green = MikuPan_ConvertColorFloat(monochrome_mode ? 0xda : 0xc0);
+    const float blue = MikuPan_ConvertColorFloat(monochrome_mode ? 0xda : 0xd0);
+    const float window_width = static_cast<float>(MikuPan_GetWindowWidth());
+    const float window_height = static_cast<float>(MikuPan_GetWindowHeight());
+    const float angle_step = 360.0f / static_cast<float>(ray_count);
+    const float peak_alpha = static_cast<u_char>(ray_vertices[1][2] * strength) / 128.0f;
+    if (peak_alpha == 0.0f)
+        return;
 
-    Vu0CopyVector(tpos, ec->pnt[0]);
-    Vu0CopyVector(trot, ec->pnt[1]);
-
-    Get2PosRot(camera.i,camera.p, &f1, &f2);
-
-    t1rot_x = (trot[0] * 180.0f) / PI;
-    t1rot_y = (trot[1] * 180.0f) / PI;
-
-    if ((f1 < 10*PI) && (-10*PI < f1))
+    for (int ray = 0; ray < ray_count; ++ray)
     {
-        t2rot_x = (f1 * 180.0f) / PI - 180.0f;
-    }
-
-    if ((f2 < 10*PI) && (-10*PI < f2))
-    {
-        t2rot_y = (f2 * 180.0f) / PI;
-    }
-
-    while (t1rot_x < 0.0f) t1rot_x += 360.0f;
-    while (t2rot_x < 0.0f) t2rot_x += 360.0f;
-
-    while (t1rot_x + 180.0f < t2rot_x) t1rot_x += 360.0f;
-    while (t2rot_x + 180.0f < t1rot_x) t2rot_x += 360.0f;
-
-    while (t1rot_y < 0.0f) t1rot_y += 360.0f;
-    while (t2rot_y < 0.0f) t2rot_y += 360.0f;
-
-    while (t1rot_y + 180.0f < t2rot_y) t1rot_y += 360.0f;
-    while (t2rot_y + 180.0f < t1rot_y) t2rot_y += 360.0f;
-
-    n1 = (int)(t1rot_x - t2rot_x);
-    n1 = n1 < 0 ? -n1 : n1;
-    rx = n1 < 60.0f ? (60.0f - n1) / 60.0f : 0.0f;
-
-    n1 = (int)(t1rot_y - t2rot_y);
-    n1 = n1 < 0 ? -n1 : n1;
-    ry = n1 < 60.0f ? (60.0f - n1) / 60.0f : 0.0f;
-
-    GetCamI2DPos(tpos, &f1, &f2);
-
-    mx = f1 - 320.0f;
-    my = f2 - 112.0f;
-
-    ang = (SgAtan2f(mx, my) * 180.0f) / PI + 45.0f;
-
-    sceVu0UnitMatrix(wlm);
-
-    wlm[0][0] = wlm[1][1] = wlm[2][2] = 25.0f;
-
-    sceVu0TransMatrix(wlm, wlm, tpos);
-    sceVu0MulMatrix(slm, SgWSMtx, wlm);
-    sceVu0ApplyMatrix(pos1, slm, wppos);
-    sceVu0ScaleVector(pos1, pos1, 1.0f / pos1[3]);
-
-    sceVu0MulMatrix(fslm, *(sceVu0FMATRIX*)MikuPan_GetWorldClipView(), wlm);
-    sceVu0ApplyMatrix(pos2, fslm, wppos);
-    sceVu0ScaleVector(pos2, pos2, 1.0f / pos2[3]);
-
-    if (plyr_wrk.sta & 1)
-    {
-        ok = 1;
-        tp = 0;
-    }
-    else
-    {
-        n1 = (int)f1 / 4;
-        n2 = (int)f1 % 4;
-
-        sceGsSetDefStoreImage (
-            &gs_simage1,
-            (DISP_WIDTH * DISP_HEIGHT) / 64,
-            DISP_WIDTH / 64,
-            SCE_GS_PSMZ32,
-            n1 * 4,
-            f2,
-            4,
-            1);
-
-        FlushCache(0);
-        CheckDMATrans();
-        sceGsExecStoreImage(&gs_simage1, &q.ul128);
-        CheckDMATrans();
-        sceGsSyncPath(0,0);
-
-        ui = q.ui32[n2] & 0xffffff;
-
-        if ((ui >> 4) * 15.5f < pos1[2])
+        const float sine = SgSinfd(angle + ray * angle_step);
+        const float cosine = SgCosfd(angle + ray * angle_step);
+        float positions[4][2];
+        for (int corner = 0; corner < 4; ++corner)
         {
-            ok = 1;
-        }
-        else
-        {
-            ok = 0;
+            const float *point = ray_vertices[corner];
+            const float x = center[0] + point[0] * sine - point[1] * cosine;
+            // The original NTSC-J star spans 100 pixels in frame coordinates.
+            const float y = center[1] + (point[0] * cosine + point[1] * sine) * 0.5f;
+            MikuPan_ConvertPs2GSCoordToNDC(
+                positions[corner], window_width, window_height,
+                std::trunc(x * 16.0f) / 16.0f, std::trunc(y * 16.0f) / 16.0f);
         }
 
-        tp = 1;
-    }
-
-    if (ok)
-    {
-        if (stop_effects == 0)
+        float triangles[6][8];
+        for (int vertex = 0; vertex < 6; ++vertex)
         {
-            f1 = vu0Rand() / 100.0f + 0.25f;
-            f1bk = f1;
+            const int corner = triangle_indices[vertex];
+            float *out = triangles[vertex];
+            out[0] = red;
+            out[1] = green;
+            out[2] = blue;
+            out[3] = corner == 1 ? peak_alpha : 0.0f;
+            out[4] = positions[corner][0];
+            out[5] = positions[corner][1];
+            out[6] = center[2];
+            out[7] = 1.0f;
         }
-        else
-        {
-            f1 = f1bk;
-        }
-
-        f1 = (rx * ry) * f1;
-
-        if (f1 != 0.0f)
-        {
-            for (i = 1; i < 10; i++)
-            {
-                vpos[0] = pos1[0] + mx * efrenz[i - 1].lscl;
-                vpos[1] = pos1[1] + my * efrenz[i - 1].lscl;
-
-                if (tp == 0)
-                {
-                    vpos[2] = pos1[2];
-                }
-                else
-                {
-                    vpos[2] = 2.683945e+08;
-                }
-
-                vpos[3] = 1.0f;
-
-                if (i == 4)
-                {
-                    SetEffSQTex(0x16, vpos, tp, 80.0f, 80.0f, 0xff, 0x80, 0x80, (u_char)(f1 * 16.0f));
-
-                    if (ec->dat.uc8[2] != 0)
-                    {
-                        SetStarRay(vpos,tp,f1,ec->dat.uc8[2],-ang);
-                    }
-
-                    SetEffSQTex(0x16, vpos, tp, 24.0f, 24.0f, 0xff, 0xc0, 0xd0, (u_char)(f1 * 32.0f));
-                    SetEffSQTex(0x16, vpos, tp, 12.0f, 12.0f, 0xff, 0xc0, 0xd0, (u_char)(f1 * 48.0f));
-                }
-
-                SetEffSQTex(
-                    efrenz[i - 1].type,
-                    vpos,
-                    tp,
-                    efrenz[i - 1].tscl * 10.0f,
-                    efrenz[i - 1].tscl * 10.0f,
-                    efrenz[i - 1].rgba[0],
-                    efrenz[i - 1].rgba[1],
-                    efrenz[i - 1].rgba[2],
-                    (u_char)(efrenz[i - 1].rgba[3] * f1));
-            }
-        }
-    }
-
-    if (ec->dat.uc8[1] & 1)
-    {
-        ResetEffects(ec);
+        MikuPan_RenderUntexturedTriangles3D(
+            &triangles[0][0], 6, MIKUPAN_DEPTH_LEQUAL, MIKUPAN_GPU_BLEND_NORMAL);
     }
 }
 
-void SetStarRay(float *bpos, int tp, float sc, int num, float aang)
+void SetRenzFlare(EFFECT_CONT *ec)
 {
-    int i;
-    int x[4];
-    int y[4];
-    u_int z;
-    float f;
-    float div;
-    float ss;
-    float cc;
-    float ang;
-    float pos2[4][2];
-    float pos[4][3] = {
-        { 0.0f, 4.0f, 0.0f },
-        { 0.0f, 0.0f, 28.0f },
-        { -100.0f, 0.0f, 0.0f },
-        { 0.0f, -4.0f, 0.0f },
-    };
-    u_char rr;
-    u_char gg;
-    u_char bb;
-    float bx;
-    float by;
+    static float flicker = 0.0f;
+    sceVu0FVECTOR tpos;
+    sceVu0FVECTOR vpos;
+    sceVu0FVECTOR trot;
+    #include "data/efrenz.h" // EFRENZ efrenz[9];
 
-    if (monochrome_mode != 0)
+    Vu0CopyVector(tpos, ec->pnt[0]);
+    Vu0CopyVector(trot, ec->pnt[1]);
+    const int ray_count = ec->dat.uc8[2];
+    const bool player_light = ec->pnt[0] == plyr_wrk.spot_pos;
+    if (ec->dat.uc8[1] & 1)
+        ResetEffects(ec);
+
+    auto& view = nowcamera ? *nowcamera : camera;
+    tpos[3] = 1.0f;
+    sceVu0FVECTOR clip;
+    sceVu0ApplyMatrix(
+        clip, *reinterpret_cast<sceVu0FMATRIX *>(MikuPan_GetWorldClipView()), tpos);
+    if (!(clip[3] > 0.00001f) || !MikuPan_IsFiniteFloat(clip[3]))
+        return;
+
+    const float ndc_x = clip[0] / clip[3];
+    const float ndc_y = clip[1] / clip[3];
+    const float ndc_z = clip[2] / clip[3];
+    if (!MikuPan_IsFiniteFloat(ndc_x) || !MikuPan_IsFiniteFloat(ndc_y) ||
+        !(ndc_z >= -1.0f && ndc_z <= 1.0f))
+        return;
+
+    float camera_pitch;
+    float camera_yaw;
+    Get2PosRot(view.i, view.p, &camera_pitch, &camera_yaw);
+    if (!MikuPan_IsFiniteFloat(camera_pitch) || !MikuPan_IsFiniteFloat(camera_yaw) ||
+        !MikuPan_IsFiniteFloat(trot[0]) || !MikuPan_IsFiniteFloat(trot[1]))
+        return;
+
+    const float player_pitch = std::remainder(trot[0], PI2) * (180.0f / PI);
+    const float player_yaw = std::remainder(trot[1], PI2) * (180.0f / PI);
+    const float pitch_delta = std::trunc(std::fabs(std::remainder(
+        player_pitch - (camera_pitch * 180.0f) / PI + 180.0f, 360.0f)));
+    const float yaw_delta = std::trunc(std::fabs(std::remainder(
+        player_yaw - (camera_yaw * 180.0f) / PI, 360.0f)));
+    float half_width, half_height;
+    MikuPan_GetFullScreenHalfExtent(&half_width, &half_height);
+    const float mx = ndc_x * half_width;
+    const float my = -ndc_y * half_height * 0.5f;
+    vpos[2] = ndc_z;
+    if ((plyr_wrk.sta & 1) == 0)
     {
-        bb = 0xda;
-        gg = 0xda;
-        rr = 0xda;
+        // The PS2 compared the lamp to 31/32 of reversed depth at this pixel.
+        // Move its query along the view ray to keep that tolerance at the lens.
+        const float depth_scale = 31.0f / (32.0f - clip[3] / view.farz);
+        sceVu0FVECTOR query_pos = {
+            view.p[0] + (tpos[0] - view.p[0]) * depth_scale,
+            view.p[1] + (tpos[1] - view.p[1]) * depth_scale,
+            view.p[2] + (tpos[2] - view.p[2]) * depth_scale, 1.0f,
+        };
+        const int visible = MikuPan_GPUDepthQueryPointVisibleWorldScreenQueued(
+            MIKUPAN_POINT_DEPTH_KEY_LENS_FLARE, player_light ? 0 : 1, 0, query_pos,
+            mx + PS2_CENTER_X, my + PS2_CENTER_Y * 0.5f);
+        if (visible <= 0)
+            return;
+        vpos[2] = MikuPan_ConvertGsDepthToNDC(2.683945e+08f);
     }
-    else
+
+    if (stop_effects == 0)
     {
-        rr = 0xff;
-        gg = 0xc0;
-        bb = 0xd0;
+        flicker = vu0Rand() / 100.0f + 0.25f;
     }
+    if (pitch_delta >= 60 || yaw_delta >= 60)
+        return;
 
-    bx = bpos[0];
-    by = bpos[1];
-    z = bpos[2] * 16.0f;
+    const float strength = ((60.0f - pitch_delta) / 60.0f) *
+                           ((60.0f - yaw_delta) / 60.0f) * flicker;
+    if (strength <= 0.0f)
+        return;
 
-    div = g_bInterlace != 0 ? 2.0f : 1.0f;
-
-    ang = 360.0f / (float)num;
-
-    Reserve2DPacket(0x1000);
-
-    pbuf[ndpkt].ul128 = u_long128_from_u64(0);
-
-    pbuf[ndpkt++].ui32[0] = num * 8 + DMAend + 5 ;
-
-    pbuf[ndpkt].ul64[0] = SCE_GIF_SET_TAG(3, SCE_GS_TRUE, SCE_GS_FALSE, 0, SCE_GIF_PACKED, 1);
-    pbuf[ndpkt++].ul64[1] = SCE_GIF_PACKED_AD;
-
-    pbuf[ndpkt].ul64[0] = SCE_GS_SET_ALPHA_1(SCE_GS_ALPHA_CS, SCE_GS_ALPHA_CD, SCE_GS_ALPHA_AS, SCE_GS_ALPHA_CD, 0);
-    pbuf[ndpkt++].ul64[1] = SCE_GS_ALPHA_1;
-
-    pbuf[ndpkt].ul64[0] = SCE_GS_SET_TEST_1(1, SCE_GS_ALPHA_GREATER, 0, SCE_GS_AFAIL_KEEP, 0, 0, 1, SCE_GS_DEPTH_GEQUAL);
-    pbuf[ndpkt++].ul64[1] = SCE_GS_TEST_1;
-
-    pbuf[ndpkt].ul64[0] = SCE_GS_SET_ZBUF_1(0x8c, SCE_GS_PSMCT24, tp);
-    pbuf[ndpkt++].ul64[1] = SCE_GS_ZBUF_1;
-
-    pbuf[ndpkt].ul64[0] = SCE_GS_SET_SCISSOR_2(0x8000 | num * 4, 0, 0x4000, 0x2026);
-    pbuf[ndpkt++].ul64[1] = SCE_GS_SCISSOR_2;
-
-    for (f = 0.0f; f < 360.0f; f += ang)
+    const float ray_angle = (SgAtan2f(mx, my) * 180.0f) / PI + 45.0f;
+    vpos[3] = 1.0f;
+    for (int i = 0; i < 9; ++i)
     {
-        ss = SgSinfd(f + aang);
-        cc = SgCosfd(f + aang);
-
-        //float* buf = (float*)&pbuf[ndpkt];
-
-        for (i = 0; i < 4; i++)
+        const auto &flare = efrenz[i];
+        vpos[0] = 2048.0f + mx * (1.0f + flare.lscl);
+        vpos[1] = 2048.0f + my * (1.0f + flare.lscl);
+        if (i == 3)
         {
-
-
-            pos2[i][0] = pos[i][0] * ss - pos[i][1] * cc;
-            pos2[i][1] = pos[i][0] * cc + pos[i][1] * ss;
-
-            x[i] = (pos2[i][0] + bx) * 16.0f;
-            y[i] = (pos2[i][1] / div + by) * 16.0f;
-
-            pbuf[ndpkt].ui32[0] = rr;
-            pbuf[ndpkt].ui32[1] = gg;
-            pbuf[ndpkt].ui32[2] = bb;
-            pbuf[ndpkt++].ui32[3] = (int)(pos[i][2] * sc);
-
-            pbuf[ndpkt].ui32[0] = x[i];
-            pbuf[ndpkt].ui32[1] = y[i];
-            pbuf[ndpkt].ui32[2] = z;
-            pbuf[ndpkt++].ui32[3] = (i > 1) ? 0 : 0x8000;
-
+            SetEffSQTex(0x16, vpos, 80.0f, 80.0f, 0xff, 0x80, 0x80,
+                        static_cast<u_char>(strength * 16.0f));
+            if (ray_count != 0)
+                DrawStarRay(vpos, strength, ray_count, -ray_angle);
+            SetEffSQTex(0x16, vpos, 24.0f, 24.0f, 0xff, 0xc0, 0xd0,
+                        static_cast<u_char>(strength * 32.0f));
+            SetEffSQTex(0x16, vpos, 12.0f, 12.0f, 0xff, 0xc0, 0xd0,
+                        static_cast<u_char>(strength * 48.0f));
         }
 
-        //MikuPan_RenderSprite3D((sceGsTex0*)&tx0, buf);
+        SetEffSQTex(flare.type, vpos, flare.tscl * 10.0f, flare.tscl * 10.0f,
+                    flare.rgba[0], flare.rgba[1], flare.rgba[2],
+                    static_cast<u_char>(flare.rgba[3] * strength));
     }
 }
 

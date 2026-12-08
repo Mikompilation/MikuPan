@@ -3597,6 +3597,11 @@ void MikuPan_GPUClearDepth(void)
 
 void MikuPan_GPUSetTarget(MikuPan_GPUTarget target, int clear)
 {
+    // An empty caster still needs to clear the mask before the receiver samples it.
+    if (g_target == MIKUPAN_GPU_TARGET_SHADOW && g_target_clear)
+    {
+        BeginTargetPassIfNeeded();
+    }
     MikuPan_GPUFlushRenderPass();
     g_target = target;
     g_target_clear = clear;
@@ -3887,6 +3892,12 @@ static void BindDrawState(unsigned int primitive)
     for (int i = 0; i < 2; i++)
     {
         GPUTextureEntry* tex = TextureEntry(g_bound_textures[i]);
+        // The previous receiver can leave the current shadow target in slot 1.
+        if (tex != NULL && g_target == MIKUPAN_GPU_TARGET_SHADOW &&
+            tex->texture == g_target_color)
+        {
+            tex = NULL;
+        }
         SDL_GPUSampler* sampler = NULL;
         if (tex != NULL)
         {

@@ -18,7 +18,8 @@ VSOutput main(VSInput input)
     float4 worldPos = mul(model, localPos);
 
     VSOutput output;
-    output.position = MikuPanFixClipZ(mul(mvp, localPos));
+    // Match the forward mesh transform so the receiver redraw lands on the same depth.
+    output.position = MikuPanFixClipZ(mul(projection, mul(view, worldPos)));
     output.vShadowClip = mul(uShadowMatrix, worldPos);
     return output;
 }

@@ -764,6 +764,7 @@ static void MikuPan_ApplyLegacyDebugMenuEffects(void)
 
 void InitEffects()
 {
+    MikuPan_ResetBlurFrameHistory();
     eff_blur_off = 1;
     eff_dith_off = 0;
     look_debugmenu = 1;

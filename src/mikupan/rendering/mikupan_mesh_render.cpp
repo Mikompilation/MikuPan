@@ -437,7 +437,8 @@ void MikuPan_RenderMeshType0x32(SGDPROCUNITHEADER *pVUVN, SGDPROCUNITHEADER *pPU
  */
 void MikuPan_RenderShadowSilhouettePrepared(unsigned int *pVUVN,
                                             unsigned int *pPUHead,
-                                            const float *shadow_positions)
+                                            const float *shadow_positions,
+                                            sceVu0FVECTOR *local_to_world)
 {
     MIKUPAN_PERF_SCOPE(PERF_SECT_MESH_RENDER);
 
@@ -530,8 +531,14 @@ void MikuPan_RenderShadowSilhouettePrepared(unsigned int *pVUVN,
     MikuPan_SetCurrentShaderProgram(SHADOW_SILHOUETTE_SHADER);
     MikuPan_SetMeshRenderStateForCurrentPass();
 
-    /* SetVUVNDataShadowModel already produced world/skinned-space positions. */
-    MikuPan_SetWorldSpaceModelTransform();
+    if (local_to_world)
+    {
+        MikuPan_SetModelTransformMatrix(local_to_world);
+    }
+    else
+    {
+        MikuPan_SetWorldSpaceModelTransform();
+    }
 
     MikuPan_BindVAO(pipeline->vao);
 

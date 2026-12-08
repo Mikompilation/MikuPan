@@ -32,6 +32,7 @@ void main()
     vec2 src_uv;
     vec2 dst_uv;
     bool resolve_deform = false;
+    bool modulate = false;
 
     if (uUseScreenPos == 1)
     {
@@ -52,6 +53,19 @@ void main()
         src_uv = clamp(vUVData.xy, vec2(0.0), vec2(1.0));
         dst_uv = screen_uv;
         resolve_deform = true;
+    }
+    else if (uUseScreenPos == 3)
+    {
+        src_uv = clamp(uFramebufferUvOffset + vUVData.xy * uFramebufferUvScale,
+                       uFramebufferUvOffset, uFramebufferContentUvMax);
+        dst_uv = src_uv;
+        modulate = true;
+    }
+    else if (uUseScreenPos == 5)
+    {
+        src_uv = clamp(vUVData.xy, vec2(0.0), vec2(1.0));
+        dst_uv = src_uv;
+        modulate = true;
     }
     else if (uUseScreenPos == 6)
     {
@@ -79,17 +93,14 @@ void main()
     }
 
     vec3 src = texture(uTexture, src_uv).rgb;
-    vec3 dst = texture(uTexture, dst_uv).rgb;
-
-    /*
-     * The PS2 source texture is a local framebuffer copy with TCC=RGB. Its
-     * alpha channel is not the mask for this effect; the particle vertex alpha
-     * is. RGB controls how much of the shifted copy is used.
-     */
-    float color_strength = max(max(uColor.r, uColor.g), uColor.b);
-    float refract_strength = clamp(color_strength, 0.0, 1.0);
-    vec3 refracted = mix(dst, src, refract_strength);
-    vec3 out_rgb = resolve_deform ? mix(dst, refracted, mask) : refracted;
+    vec3 out_rgb = src * uColor.rgb;
+    if (!modulate)
+    {
+        vec3 dst = texture(uTexture, dst_uv).rgb;
+        float color_strength = max(max(uColor.r, uColor.g), uColor.b);
+        vec3 refracted = mix(dst, src, clamp(color_strength, 0.0, 1.0));
+        out_rgb = resolve_deform ? mix(dst, refracted, mask) : refracted;
+    }
 
     if (uBlackWhiteMode != 0)
     {

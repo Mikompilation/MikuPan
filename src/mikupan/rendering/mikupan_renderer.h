@@ -309,11 +309,13 @@ void MikuPan_RenderScreenCopyTriangles3DGSAlpha(sceGsTex0 *tex,
                                                 int vertex_count,
                                                 int depth_mode,
                                                 unsigned long gs_alpha);
-void MikuPan_RenderScreenCopyTriangles3DDirectUvGSAlpha(sceGsTex0 *tex,
+bool MikuPan_RenderScreenCopyTriangles3DDirectUvGSAlpha(sceGsTex0 *tex,
                                                         float *buffer,
                                                         int vertex_count,
                                                         int depth_mode,
-                                                        unsigned long gs_alpha);
+                                                        u_long gs_alpha,
+                                                        bool refresh_copy = true,
+                                                        bool use_previous_blur_frame = false);
 void MikuPan_RenderScreenCopyTriangles3DScreenPos(sceGsTex0 *tex,
                                                    float *buffer,
                                                    int vertex_count,
@@ -324,11 +326,12 @@ void MikuPan_RenderScreenCopyTriangles3DScreenPosGSAlpha(sceGsTex0 *tex,
                                                          int vertex_count,
                                                          int depth_mode,
                                                          unsigned long gs_alpha);
-void MikuPan_RenderScreenCopyTriangles3DFeedbackModulate(sceGsTex0 *tex,
-                                                         float *buffer,
-                                                         int vertex_count,
-                                                         int depth_mode,
-                                                         MikuPan_GPUBlendMode blend_mode);
+void MikuPan_RenderScreenCopyTriangles3DModulate(sceGsTex0 *tex,
+                                                 float *buffer,
+                                                 int vertex_count,
+                                                 int depth_mode,
+                                                 MikuPan_GPUBlendMode blend_mode,
+                                                 bool use_feedback);
 void MikuPan_RenderFinderViewportBlurTriangles3D(sceGsTex0 *tex,
                                                  float *buffer,
                                                  int vertex_count,
@@ -392,7 +395,8 @@ void MikuPan_SetModelTransformMatrix(sceVu0FVECTOR* m);
 void MikuPan_RenderMeshType0x32(SGDPROCUNITHEADER *pVUVN, SGDPROCUNITHEADER *pPUHead);
 void MikuPan_RenderMeshType0x82(unsigned int* pVUVN, unsigned int *pPUHead);
 void MikuPan_RenderShadowSilhouettePrepared(unsigned int* pVUVN, unsigned int *pPUHead,
-                                            const float *shadow_positions);
+                                            const float *shadow_positions,
+                                            sceVu0FVECTOR *local_to_world);
 void MikuPan_RenderShadowSilhouette0x80(unsigned int* pVUVN, unsigned int *pPUHead);
 void MikuPan_RenderMeshType0x2(SGDPROCUNITHEADER* pVUVN, SGDPROCUNITHEADER *pPUHead, float* vertices);
 void MikuPan_FlushTexturedSpriteBatch(void);
@@ -433,6 +437,8 @@ int MikuPan_DisablePartsDeformEnabled(void);
 void MikuPan_ClearSceneFeedbackFrameHistory(void);
 void MikuPan_SuppressNextSceneFeedbackFrameCapture(void);
 void MikuPan_CaptureSceneFeedbackFrame(void);
+unsigned int MikuPan_RequestPreviousBlurFrame(void);
+void MikuPan_ResetBlurFrameHistory(void);
 unsigned int MikuPan_GetSceneFeedbackTextureId(int age);
 int MikuPan_IsSceneFeedbackTextureValid(int age);
 void MikuPan_CapturePhotoFramebuffer(void);

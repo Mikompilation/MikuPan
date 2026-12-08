@@ -310,14 +310,14 @@ void MikuPan_BeginShadowPass(float *world_clip_view)
         MikuPan_GPUSetFillLine(1);
     }
 
-    if (world_clip_view != NULL)
+    g_shadow_matrix_valid = g_shadow_tex != 0 && world_clip_view != NULL;
+    if (g_shadow_matrix_valid)
     {
         mat4 identity_projection;
         glm_mat4_identity(identity_projection);
 
         memcpy(g_shadow_world_clip_view, world_clip_view, sizeof(g_shadow_world_clip_view));
         MikuPan_SetViewProjectionMatrices(world_clip_view, (float *)identity_projection);
-        g_shadow_matrix_valid = 1;
     }
 
     MikuPan_SetUniform1iToAllShaders(2, "uShadowEnabled");
