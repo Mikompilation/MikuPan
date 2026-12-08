@@ -303,6 +303,22 @@ static unsigned int g_depth_query_readback_size = 0;
 #define MIKUPAN_DEPTH_QUERY_MAX_PENDING_BATCHES 4
 #define MIKUPAN_DEPTH_QUERY_CACHE_SLOTS 128
 #define MIKUPAN_DEPTH_QUERY_CACHE_MAX_AGE 8
+/* Readback regions are 64 RGBA8 pixels wide: a 256-byte row pitch is what
+ * D3D12 needs to copy straight into the transfer buffer. On drivers without
+ * UnrestrictedBufferTextureCopyPitchSupported, narrower rows make SDL go
+ * through a temporary buffer that it only copies back during its own
+ * command-buffer cleanup, which can run after SDL_QueryGPUFence already
+ * reports the fence signalled. */
+#define MIKUPAN_DEPTH_QUERY_READ_WIDTH 64
+/* Each batch also draws one self-check marker that must always be visible
+ * (screen centre, just past the near plane). If the driver never returns it,
+ * no marker can be trusted, so visibility falls back to "on screen" instead of
+ * reporting every ghost and hint as hidden. */
+#define MIKUPAN_DEPTH_QUERY_CANARY_KIND (-1)
+/* Out of the last 32 self-checks: this many failures switch to the fallback,
+ * and only 32 passes in a row switch back. A broken readback can still land in
+ * time now and then, so a single pass must not end the fallback. */
+#define MIKUPAN_DEPTH_QUERY_CANARY_FAIL_LIMIT 16
 
 struct MikuPanDepthQueryKey
 {
@@ -351,6 +367,8 @@ static int g_depth_query_request_count = 0;
 static MikuPanDepthQueryCacheEntry g_depth_query_cache[MIKUPAN_DEPTH_QUERY_CACHE_SLOTS];
 static MikuPanDepthQueryPendingBatch g_depth_query_pending_batches[MIKUPAN_DEPTH_QUERY_MAX_PENDING_BATCHES];
 static MikuPanDepthQueryPendingBatch *g_depth_query_submitting_batch = NULL;
+static Uint32 g_depth_query_canary_history = 0; /* bit set = failed, newest in bit 0 */
+static int g_depth_query_fallback = 0;
 
 static MikuPan_GPUTarget g_target = MIKUPAN_GPU_TARGET_SCENE;
 static SDL_GPUTexture* g_target_color = NULL;
@@ -1487,6 +1505,35 @@ static int DepthQueryTransferVisible(const MikuPanDepthQueryPendingEntry *entry)
     return visible;
 }
 
+static void DepthQueryRecordCanary(int visible)
+{
+    g_depth_query_canary_history =
+        (g_depth_query_canary_history << 1) | (visible > 0 ? 0u : 1u);
+
+    int failures = 0;
+    for (Uint32 bits = g_depth_query_canary_history; bits != 0; bits >>= 1)
+    {
+        failures += (int)(bits & 1u);
+    }
+
+    if (!g_depth_query_fallback
+        && failures >= MIKUPAN_DEPTH_QUERY_CANARY_FAIL_LIMIT)
+    {
+        g_depth_query_fallback = 1;
+        info_log("GPU depth query: the always-visible self-check marker was "
+                 "missing in %d of the last 32 batches on %s (msaa %d); ghosts "
+                 "and hints fall back to on-screen visibility",
+                 failures, SDL_GetGPUDeviceDriver(g_device),
+                 g_depth_query_msaa);
+    }
+    else if (g_depth_query_fallback && failures == 0)
+    {
+        g_depth_query_fallback = 0;
+        info_log("GPU depth query: self-check passed 32 batches in a row; "
+                 "using GPU visibility results again");
+    }
+}
+
 static void PollDepthQueryPendingBatches(void)
 {
     for (int i = 0; i < MIKUPAN_DEPTH_QUERY_MAX_PENDING_BATCHES; i++)
@@ -1502,13 +1549,24 @@ static void PollDepthQueryPendingBatches(void)
             continue;
         }
 
+        /* The fence is signalled, so this returns at once. It also runs the
+         * backend's cleanup of finished command buffers, which is where D3D12
+         * copies a realigned texture download into the transfer buffer;
+         * SDL_QueryGPUFence alone does not, and the buffer would still read
+         * as zeros (every marker "hidden"). */
+        SDL_WaitForGPUFences(g_device, true, &batch->fence, 1);
+
         for (int j = 0; j < batch->count; j++)
         {
             MikuPanDepthQueryPendingEntry *entry = &batch->entries[j];
             if (entry->active)
             {
                 const int visible = DepthQueryTransferVisible(entry);
-                if (visible >= 0)
+                if (entry->key.kind == MIKUPAN_DEPTH_QUERY_CANARY_KIND)
+                {
+                    DepthQueryRecordCanary(visible);
+                }
+                else if (visible >= 0)
                 {
                     SetDepthQueryCache(&entry->key, visible, batch->submitted_frame);
                 }
@@ -2487,15 +2545,17 @@ static int AddDepthQueryDownload(MikuPanDepthQueryPendingBatch *batch,
         MikuPan_ClampInt((int)(screen_x + 0.5f), 0,g_depth_query_width - 1);
     const int cy =
         MikuPan_ClampInt((int)(screen_y + 0.5f), 0,g_depth_query_height - 1);
-    const int rx = MikuPan_ClampInt(MIKUPAN_DEPTH_QUERY_SCREEN_RADIUS,
-                                    MIKUPAN_DEPTH_QUERY_MIN_READ_RADIUS,
-                                    MIKUPAN_DEPTH_QUERY_MAX_READ_RADIUS);
     const int ry = MikuPan_ClampInt(MIKUPAN_DEPTH_QUERY_SCREEN_RADIUS,
                                     MIKUPAN_DEPTH_QUERY_MIN_READ_RADIUS,
                                     MIKUPAN_DEPTH_QUERY_MAX_READ_RADIUS);
-    const int x0 = MikuPan_ClampInt(cx - rx, 0, g_depth_query_width - 1);
+    /* Fixed 64-pixel rows (see MIKUPAN_DEPTH_QUERY_READ_WIDTH), slid inside
+     * the target at the edges so the marker column is always included. */
+    const int read_width = MikuPan_ClampInt(MIKUPAN_DEPTH_QUERY_READ_WIDTH, 1,
+                                            g_depth_query_width);
+    const int x0 = MikuPan_ClampInt(cx - read_width / 2, 0,
+                                    g_depth_query_width - read_width);
     const int y0 = MikuPan_ClampInt(cy - ry, 0, g_depth_query_height - 1);
-    const int x1 = MikuPan_ClampInt(cx + rx + 1, 1, g_depth_query_width);
+    const int x1 = x0 + read_width;
     const int y1 = MikuPan_ClampInt(cy + ry + 1, 1, g_depth_query_height);
     const int width = x1 - x0;
     const int height = y1 - y0;
@@ -2658,6 +2718,28 @@ static void FlushDepthQueryQueuedRequests(void)
         draw_count++;
     }
 
+    /* Self-check marker, given in clip space and drawn with identity
+     * view/projection: the pixel centre nearest the screen centre, at clip
+     * z -0.999 (depth 0.0005 after MikuPanFixClipZ), which no rendered
+     * surface can be in front of. */
+    int canary_index = -1;
+    if (draw_count > 0 && draw_count < MIKUPAN_DEPTH_QUERY_MAX_REQUESTS)
+    {
+        const float cx = (float)(g_depth_query_width / 2) + 0.5f;
+        const float cy = (float)(g_depth_query_height / 2) + 0.5f;
+        canary_index = draw_count;
+        positions[draw_count][0] = cx / (float)g_depth_query_width * 2.0f - 1.0f;
+        positions[draw_count][1] = 1.0f - cy / (float)g_depth_query_height * 2.0f;
+        positions[draw_count][2] = -0.999f;
+        positions[draw_count][3] = 1.0f;
+        marker_x[draw_count] = cx;
+        marker_y[draw_count] = cy;
+        keys[draw_count].kind = MIKUPAN_DEPTH_QUERY_CANARY_KIND;
+        keys[draw_count].object_id = 0;
+        keys[draw_count].point_index = 0;
+        draw_count++;
+    }
+
     g_depth_query_request_count = 0;
 
     if (draw_count <= 0)
@@ -2679,9 +2761,6 @@ static void FlushDepthQueryQueuedRequests(void)
         0.0f, 0.0f, 0.0f, 1.0f,
     };
     memcpy(g_uniforms.model, identity, sizeof(g_uniforms.model));
-    memcpy(g_uniforms.view, (float *)WorldView, sizeof(g_uniforms.view));
-    memcpy(g_uniforms.projection, (float *)projection,
-           sizeof(g_uniforms.projection));
     // IDs distinguish nearby markers. Overlapping raster footprints need separate passes.
     int rendered[MIKUPAN_DEPTH_QUERY_MAX_REQUESTS] = {};
     int representative[MIKUPAN_DEPTH_QUERY_MAX_REQUESTS];
@@ -2689,7 +2768,7 @@ static void FlushDepthQueryQueuedRequests(void)
     for (int i = 0; i < draw_count; i++)
     {
         representative[i] = i;
-        for (int j = 0; j < i; j++)
+        for (int j = 0; j < i && i != canary_index; j++)
         {
             if (memcmp(positions[i], positions[j], sizeof(positions[i])) == 0)
             {
@@ -2725,6 +2804,12 @@ static void FlushDepthQueryQueuedRequests(void)
                 (float)((i >> 4) & 3) / 3.0f, 1.0f,
             };
             memcpy(g_uniforms.uColor, query_color, sizeof(query_color));
+            memcpy(g_uniforms.view,
+                   i == canary_index ? identity : (float *)WorldView,
+                   sizeof(g_uniforms.view));
+            memcpy(g_uniforms.projection,
+                   i == canary_index ? identity : (float *)projection,
+                   sizeof(g_uniforms.projection));
             g_vertex_uniform_dirty = 1;
             g_fragment_uniform_dirty = 1;
             MikuPan_GPUDrawArrays(GL_POINTS, i, 1);
@@ -2748,6 +2833,11 @@ static void FlushDepthQueryQueuedRequests(void)
             }
         }
     }
+
+    // Leave the scene camera in the uniform block, as before the self-check.
+    memcpy(g_uniforms.view, (float *)WorldView, sizeof(g_uniforms.view));
+    memcpy(g_uniforms.projection, (float *)projection,
+           sizeof(g_uniforms.projection));
 
     RestoreSceneTargetAfterDepthQuery();
     RestoreDepthQueryGpuState(&saved_state, saved_vao, saved_shader);
@@ -2807,6 +2897,19 @@ int MikuPan_GPUDepthQueryPointVisibleWorldScreenQueued(int kind,
     else
     {
         DepthQueryReportFailure("request limit reached");
+    }
+
+    if (g_depth_query_fallback)
+    {
+        /* This driver keeps losing the self-check marker, so GPU results
+         * read as hidden. Answer "visible when on screen" (the PS2 test
+         * without its occlusion) rather than hiding every ghost and hint;
+         * requests keep being queued so the self-check can recover. */
+        float query_pos[4] = {world_pos[0], world_pos[1], world_pos[2], 1.0f};
+        float sx = screen_x;
+        float sy = screen_y;
+        return MikuPan_GPUDepthQueryProjectWorldToTarget(query_pos, &sx, &sy)
+               != 0;
     }
 
     return visible;
