@@ -311,5 +311,21 @@ Edit or upscale the exported PNGs, keeping their filenames, glyph layout and
 transparency. Uniform 1×, 2×, 3× and 4× sizes are supported. Copy the resulting
 fingerprint folder into `resources/fonts/` and restart the game.
 
+# Xbox costumes
+
+The Xbox version added costumes for Miku: a China dress, three kimonos (with a
+paper lantern in place of the flashlight), a school uniform (PAL disc only),
+and its own builds of Normal and Special 1-3. To play in them, open
+**Options -> Special -> Xbox Costumes**, choose **Import**, and select the folder
+of your own Xbox copy of the game: the one holding `default.xbe`, or any
+folder below it. The models, textures and animations are converted into
+`xbox/` in the user folder, and Story Mode's costume row offers them after the
+PS2 costumes. Battle Mode keeps to the PS2 costumes.
+
+An October 2002 prototype can be imported too; its camera and flashlight
+models use an older layout, so the PS2 ones stand in. A save made with an
+Xbox costume loads as Normal when the costume is not installed, and is
+exported to PS2 memory cards with Normal.
+
 # Special Thanks
 Thank you to prinsep for making the logo!

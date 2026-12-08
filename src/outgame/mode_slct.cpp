@@ -5,6 +5,7 @@
 #include "enums.h"
 #include "mode_slct.h"
 
+#include "mikupan/io/mikupan_xbox_costume.h"
 #include "mikupan/mikupan_memory.h"
 #include "mikupan/ui/mikupan_rml_mode_select.h"
 #include "mikupan/ui/mikupan_rml_options.h"
@@ -155,14 +156,21 @@ void ModeSlctCtrl(u_char mode)
             }
             else if (mode == MS_STORY_MODE)
             {
-                dsp_ms.sm_slct[2] = cribo.costume;
+                /// An Xbox costume whose files are gone shows as Normal.
+                dsp_ms.sm_slct[2] = MikuPan_CostumeInstalled(cribo.costume)
+                                        ? cribo.costume
+                                        : 0;
                 dsp_ms.sm_slct[1] = ingame_wrk.difficult;
                 dsp_ms.sm_slct[0] = 0;
                 SetCsrInfoStoryMode();
             }
             else if (mode == MS_BATTLE_MODE)
             {
-                dsp_ms.bm_slct[0] = cribo.costume;
+                /// Battle mode labels its costumes with the PS2's own
+                /// sprites, so it keeps to the PS2 costumes.
+                dsp_ms.bm_slct[0] = MikuPan_IsXboxCostume(cribo.costume)
+                                        ? 0
+                                        : cribo.costume;
 #ifdef BUILD_EU_VERSION
                 SetCsrInfoBattleMode();
 #endif
@@ -651,14 +659,9 @@ char ModeSlctPad(u_char mode)
                     SeStartFix(SE_CSR0, 0, 0x1000, 0x1000, 0);
                     if (dsp_ms.csr[1] == 2)
                     {
-                        if (dsp_ms.sm_slct[2] != 0)
-                        {
-                            dsp_ms.sm_slct[2]--;
-                        }
-                        else
-                        {
-                            dsp_ms.sm_slct[2] = sm_csr_info[1];
-                        }
+                        /// The unlocked PS2 costumes, then the Xbox ones.
+                        dsp_ms.sm_slct[2] = MikuPan_CostumeStep(
+                            dsp_ms.sm_slct[2], sm_csr_info[1], -1);
                     }
                     else
                     {
@@ -683,14 +686,8 @@ char ModeSlctPad(u_char mode)
                     SeStartFix(SE_CSR0, 0, 0x1000, 0x1000, 0);
                     if (dsp_ms.csr[1] == 2)
                     {
-                        if (sm_csr_info[1] > dsp_ms.sm_slct[2])
-                        {
-                            dsp_ms.sm_slct[2]++;
-                        }
-                        else
-                        {
-                            dsp_ms.sm_slct[2] = 0;
-                        }
+                        dsp_ms.sm_slct[2] = MikuPan_CostumeStep(
+                            dsp_ms.sm_slct[2], sm_csr_info[1], 1);
                     }
                     else
                     {

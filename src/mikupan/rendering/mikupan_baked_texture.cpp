@@ -5,6 +5,7 @@
 #include "mikupan/bake/mikupan_bake_format.h"
 #include "mikupan/io/mikupan_file.h"
 #include "mikupan/io/mikupan_undub.h"
+#include "mikupan/io/mikupan_xbox_costume.h"
 #include "mikupan/mikupan_config.h"
 #include "mikupan_gl_compat.h"
 #include "mikupan_gpu.h"
@@ -681,30 +682,44 @@ void MikuPan_BakedTexture_BindMesh(const void* slot)
     uint32_t id = w[0];
     const uint32_t info = w[1];
 
-    if (id == kNoTexture || g_pack == nullptr)
+    if (id == kNoTexture)
     {
         return;
     }
 
-    if (info & kInfoCostume)
-    {
-        id += (uint32_t)g_player_costume;
-    }
+    unsigned int texture = 0;
 
-    const uint32_t frames = info & kInfoFramesMask;
-    if (frames > 1)
+    if (info & kInfoXbox)
     {
-        id += (uint32_t)std::min(std::max(g_animation_frame, 0),
-                                 (int)frames - 1);
+        /// An Xbox costume's mesh: the id is one of its own images.
+        texture = MikuPan_XboxCostumeTexture(id);
     }
-
-    if (id >= g_textures.size())
+    else
     {
-        return;
-    }
+        if (g_pack == nullptr)
+        {
+            return;
+        }
 
-    const unsigned int texture =
-        g_textures[id] != 0 ? g_textures[id] : CreateTexture(id);
+        if (info & kInfoCostume)
+        {
+            id += (uint32_t)g_player_costume;
+        }
+
+        const uint32_t frames = info & kInfoFramesMask;
+        if (frames > 1)
+        {
+            id += (uint32_t)std::min(std::max(g_animation_frame, 0),
+                                     (int)frames - 1);
+        }
+
+        if (id >= g_textures.size())
+        {
+            return;
+        }
+
+        texture = g_textures[id] != 0 ? g_textures[id] : CreateTexture(id);
+    }
 
     if (texture == 0)
     {
@@ -800,6 +815,7 @@ void MikuPan_BakedTexture_Shutdown(void)
 
     g_textures.clear();
     g_pack.reset();
+    MikuPan_XboxCostumeShutdown();
     g_state = MIKUPAN_BAKE_IDLE;
 }
 

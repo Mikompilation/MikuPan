@@ -68,6 +68,10 @@ constexpr uint32_t kInfoCostume = 1u << 17;
 /// Black & white follows the player CLUT state (SetPlyrClut) instead of the
 /// map black & white state (loadbw_flg).
 constexpr uint32_t kInfoPlayerClut = 1u << 18;
+/// The id indexes the images of the loaded Xbox costume
+/// (mikupan_xbox_costume.h), not the pack. Only the Xbox converter
+/// (mikupan_xbox_convert.cpp) writes it; the baker never does.
+constexpr uint32_t kInfoXbox = 1u << 19;
 
 /// --- Procedure units --------------------------------------------------------
 

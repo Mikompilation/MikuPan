@@ -11,11 +11,13 @@
 #include "mikupan/io/mikupan_controller.h"
 #include "mikupan/io/mikupan_undub.h"
 #include "mikupan/io/mikupan_finder_gyro.h"
+#include "mikupan/io/mikupan_xbox_costume.h"
 #include "mikupan/gameplay/mikupan_item_icon_hud.h"
 #include "mikupan/mikupan_i18n.h"
 #include "os/key_cnf.h"
 
 #include "RmlUi/Core.h"
+#include "SDL3/SDL_dialog.h"
 #include "SDL3/SDL_gamepad.h"
 #include "SDL3/SDL_keyboard.h"
 #include "SDL3/SDL_scancode.h"
@@ -23,11 +25,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -1525,6 +1529,82 @@ Page GamePage(void)
     return page;
 }
 
+/* ---------------------------------------------------------------------------
+ *  Special -- what the port adds to the game itself.
+ *
+ *  Miku's costumes from the Xbox port come out of the player's own Xbox
+ *  copy (mikupan_xbox_costume.h): a folder dialog, then a worker converts
+ *  them while the row reports how far it has got.  Story Mode offers them
+ *  the moment it finishes.
+ * ------------------------------------------------------------------------ */
+
+/* SDL hands the chosen folder back on a thread of its own. */
+struct XboxPick
+{
+    std::mutex mutex;
+    std::string folder;
+    std::atomic<bool> ready{false};
+    std::atomic<bool> open{false};
+    std::string last; /* game thread: where the next dialog starts */
+};
+
+XboxPick g_xbox_pick;
+
+void SDLCALL XboxFolderPicked(void* userdata, const char* const* filelist, int filter)
+{
+    (void) userdata;
+    (void) filter;
+    /* A null list is an error and an empty one a cancel. */
+    if (filelist != nullptr && filelist[0] != nullptr)
+    {
+        std::lock_guard<std::mutex> lock(g_xbox_pick.mutex);
+        g_xbox_pick.folder = filelist[0];
+        g_xbox_pick.ready = true;
+    }
+    g_xbox_pick.open = false;
+}
+
+void ChooseXboxFolder(void)
+{
+    if (MikuPanXbox::ImportRunning() || g_xbox_pick.open.load())
+    {
+        return;
+    }
+    g_xbox_pick.open = true;
+    SDL_ShowOpenFolderDialog(XboxFolderPicked, nullptr, MikuPan_GetUiWindow(),
+                             g_xbox_pick.last.empty() ? nullptr : g_xbox_pick.last.c_str(),
+                             false);
+}
+
+/* Game thread: start on a folder the dialog has handed back. */
+void TakeXboxFolderPick(void)
+{
+    if (!g_xbox_pick.ready.exchange(false))
+    {
+        return;
+    }
+    std::string folder;
+    {
+        std::lock_guard<std::mutex> lock(g_xbox_pick.mutex);
+        folder = g_xbox_pick.folder;
+    }
+    g_xbox_pick.last = folder;
+    MikuPanXbox::StartImport(folder);
+}
+
+std::string XboxInstalledText(void)
+{
+    const int count = MikuPan_XboxCostumeInstalledCount();
+    if (count == 0)
+    {
+        return T("None are installed yet.");
+    }
+    char text[128];
+    std::snprintf(text, sizeof(text), T("%d of %d are installed.").c_str(), count,
+                  MIKUPAN_XBOX_COSTUME_COUNT);
+    return text;
+}
+
 Page SpecialPage(void)
 {
     Page page{"special", "Special", {}};
@@ -1568,6 +1648,37 @@ Page SpecialPage(void)
         const std::string status = MikuPan_Undub_GetStatus();
         return status.empty() ? status : T(status.c_str());
     }));
+
+    rows.push_back(Heading("Xbox"));
+    Row costumes = Action(
+        "Xbox Costumes",
+        [] {
+            if (MikuPanXbox::ImportRunning())
+            {
+                return MikuPanXbox::ImportStatus();
+            }
+            std::string text = T(
+                "Bring in Miku's costumes from the Xbox version, the China dress "
+                "and three kimonos among them, from your own copy of the game: "
+                "choose its folder, the one with default.xbe in it. They join the "
+                "costumes of Story Mode.");
+            const std::string last = MikuPanXbox::ImportStatus();
+            text += " " + (last.empty() ? XboxInstalledText() : last);
+            return text;
+        },
+        "Import", ChooseXboxFolder);
+    costumes.action_text = [] {
+        if (MikuPanXbox::ImportRunning())
+        {
+            return T("Working...");
+        }
+        if (g_xbox_pick.open.load())
+        {
+            return T("Choosing...");
+        }
+        return T(MikuPan_XboxCostumeInstalledCount() != 0 ? "Re-import" : "Import");
+    };
+    rows.push_back(std::move(costumes));
     return page;
 }
 
@@ -3250,6 +3361,11 @@ bool MikuPan_RmlOptionsInit(Rml::Context* context)
 
 void MikuPan_RmlOptionsStartFrame(void)
 {
+    /* Ahead of the early out: an import keeps going after the screen
+     * closes, and its costumes should reach Story Mode either way. */
+    TakeXboxFolderPick();
+    MikuPan_XboxCostumePoll();
+
     if (!g_opt.initialized || !g_opt.visible || g_opt.pages.empty())
     {
         return;

@@ -3,6 +3,7 @@
 
 #include "main/glob.h"
 #include "mikupan/io/mikupan_file.h"
+#include "mikupan/io/mikupan_xbox_costume.h"
 #include "mikupan/mikupan_i18n.h"
 #include "mikupan/mikupan_utils.h"
 
@@ -54,7 +55,7 @@ struct ModeSelectState
     std::array<Rml::Element*, 5> story_hits{};
     std::array<Rml::Element*, 5> main_messages{};
     std::array<Rml::Element*, 5> story_messages{};
-    std::array<std::array<Rml::Element*, 6>, 3> story_value_options{};
+    std::array<std::array<Rml::Element*, MIKUPAN_COSTUME_COUNT>, 3> story_value_options{};
     std::array<Rml::Element*, 3> story_left_arrows{};
     std::array<Rml::Element*, 3> story_right_arrows{};
     std::vector<std::unique_ptr<Rml::EventListener>> listeners;
@@ -78,7 +79,8 @@ struct ModeSelectState
 
 ModeSelectState g_mode_select;
 
-constexpr std::array<int, 3> story_value_counts = {6, 2, 4};
+/// Costumes: Normal, Special 1-3, then the Xbox ones (mikupan_xbox_costume.h).
+constexpr std::array<int, 3> story_value_counts = {6, 2, MIKUPAN_COSTUME_COUNT};
 
 Rml::Element* GetElement(const char* id)
 {
@@ -647,11 +649,12 @@ void MikuPan_RmlModeSelectApplyLanguage(int language)
             element->SetInnerRML(MikuPan_Translate(kDifficultyValues[value]));
         }
     }
-    for (int value = 0; value < 4; value++)
+    for (int value = 0; value < MIKUPAN_COSTUME_COUNT; value++)
     {
         if (Rml::Element* element = g_mode_select.story_value_options[2][value])
         {
-            element->SetInnerRML(MikuPan_Translate(kCostumeValues[value]));
+            element->SetInnerRML(MikuPan_Translate(
+                value < 4 ? kCostumeValues[value] : MikuPan_XboxCostumeName(value)));
         }
     }
 

@@ -160,6 +160,15 @@
                             <span id="mode-select-story-value-2-1" class="mode-select-story-value-option hidden">Special 1</span>
                             <span id="mode-select-story-value-2-2" class="mode-select-story-value-option hidden">Special 2</span>
                             <span id="mode-select-story-value-2-3" class="mode-select-story-value-option hidden">Special 3</span>
+                            <span id="mode-select-story-value-2-4" class="mode-select-story-value-option hidden">Normal (Xbox)</span>
+                            <span id="mode-select-story-value-2-5" class="mode-select-story-value-option hidden">China Dress</span>
+                            <span id="mode-select-story-value-2-6" class="mode-select-story-value-option hidden">Special 1 (Xbox)</span>
+                            <span id="mode-select-story-value-2-7" class="mode-select-story-value-option hidden">Special 2 (Xbox)</span>
+                            <span id="mode-select-story-value-2-8" class="mode-select-story-value-option hidden">Special 3 (Xbox)</span>
+                            <span id="mode-select-story-value-2-9" class="mode-select-story-value-option hidden">Kimono (Red)</span>
+                            <span id="mode-select-story-value-2-10" class="mode-select-story-value-option hidden">Kimono (Blue)</span>
+                            <span id="mode-select-story-value-2-11" class="mode-select-story-value-option hidden">Kimono (Floral)</span>
+                            <span id="mode-select-story-value-2-12" class="mode-select-story-value-option hidden">School Uniform</span>
                         </span>
                         <span class="mode-select-story-bracket right">]</span>
                     </span>

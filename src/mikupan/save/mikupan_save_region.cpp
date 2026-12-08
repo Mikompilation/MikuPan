@@ -206,6 +206,16 @@ void NormalizeChapterStart(Bytes& data)
     Seal(data);
 }
 }// namespace
+void LimitCostumeToPs2(Bytes& data)
+{
+    // Block 25 is the clear bonus: the costume, then the clear flags.
+    const size_t at = Offset(25);
+    if (data.size() > at && data[at] > 3)
+    {
+        data[at] = 0;
+        Seal(data);
+    }
+}
 const char* RegionLabel(SaveRegion region)
 {
     switch (region)

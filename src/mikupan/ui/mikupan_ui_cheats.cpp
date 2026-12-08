@@ -7,6 +7,7 @@
 #include "ingame/camera/camera.h"
 #include "ingame/menu/item.h"
 #include "main/glob.h"
+#include "mikupan/io/mikupan_xbox_costume.h"
 #include "mikupan/mikupan_screenshot.h"
 #include "mikupan/mikupan_utils.h"
 #include "outgame/mode_slct.h"
@@ -296,7 +297,9 @@ void MikuPan_UiUnlockCheatsMenu(void)
         ingame_wrk.clear_count = (u_char) clear_count;
     }
 
-    if (igSliderInt("Selected Costume", &costume, 0, 3, "%d", 0))
+    /// 4 and up are the Xbox costumes (mikupan_xbox_costume.h); one that is
+    /// not installed loads as Normal.
+    if (igSliderInt("Selected Costume", &costume, 0, MIKUPAN_COSTUME_COUNT - 1, "%d", 0))
     {
         cribo.costume = (u_char) costume;
     }

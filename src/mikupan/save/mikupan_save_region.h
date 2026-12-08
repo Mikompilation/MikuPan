@@ -32,6 +32,9 @@ bool ValidateRegion(const Bytes& data, SaveRegion source, std::string& error);
 bool ConvertRegion(const Bytes& data, SaveRegion source, SaveRegion target,
                    Bytes& output, std::string& error, unsigned language = 0,
                    bool display_60hz = false);
+/// A PS2 game knows costumes 0-3 only: a save made with one of the Xbox
+/// costumes (mikupan_xbox_costume.h) goes onto a PS2 card with Normal.
+void LimitCostumeToPs2(Bytes& data);
 }// namespace MikuPanSave
 
 MIKUPAN_NAMESPACE_END
