@@ -206,29 +206,27 @@ to retain changes. Effects and screen captures keep their original filtering.
 
 # Releases
 Builds are published as numbered releases (`vMAJOR.MINOR.PATCH`), which replace
-the old nightly build. Every push to `main` that changes what ships (`src/`,
-`sdk/`, `vu1/`, `iop_orig/`, `resources/`, `extern/`, `cmake/`,
-`CMakeLists.txt`) becomes the next patch release:
-`.github/workflows/Release.yml` takes the highest `vX.Y.Z` tag, adds one
-(`v0.0.1` first), builds the one executable, which plays both the NTSC-U and
-PAL releases, for Windows, Linux and macOS, and publishes the zips under the
-new tag. Docs and tooling pushes release nothing,
-and a failed build leaves its number unused. The last nightly is kept
-as the `nightly-old` pre-release, so its download count stays visible;
-the first numbered release moves it there and writes the nightly total into
-its notes.
+the old nightly build. Pushes to `main` do not release. Once a week (Sundays,
+12:00 UTC) `.github/workflows/Release.yml` checks `main`: if anything that
+ships (`src/`, `sdk/`, `vu1/`, `iop_orig/`, `resources/`, `extern/`, `cmake/`,
+`CMakeLists.txt`) changed since the last release, it takes the highest
+`vX.Y.Z` tag, adds one (`v0.0.1` first), builds the one executable, which plays
+both the NTSC-U and PAL releases, for Windows, Linux and macOS, and publishes
+the zips under the new tag. A week of only docs and tooling changes releases
+nothing, and a failed build leaves its number unused.
 
 Run the workflow by hand (**Actions → Release → Run workflow**) to:
 
+- release now instead of waiting for the weekly run;
 - raise the minor or major number instead (**bump**);
 - release exactly the version you type (**version**, e.g. `1.0.0`), whatever the
   count says. A version with a label (`1.0.0-rc.1`) is published as a
   pre-release, and the count carries on from the last plain `vX.Y.Z`.
 
 A manual run releases `main` only. Releases run one at a time, and GitHub keeps
-only one run waiting: a push to `main` while a release is building replaces a
-manual run that is still waiting, so start that one again once it shows as
-cancelled.
+only one run waiting: a weekly run that starts while a release is building
+replaces a manual run that is still waiting, so start that one again once it
+shows as cancelled.
 
 Each release lists the **Additions** and **Fixes** since the one before, one
 line per commit. A commit is sorted by its subject: one that starts with *Fix*,
