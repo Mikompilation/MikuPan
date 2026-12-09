@@ -964,11 +964,22 @@ void FodSetEffectParam(FOD_EFF_DATA *fed)
     case FOD_EFF_FADE_SCREEN:
         if (fed->fade_scr.a != 0)
         {
-            {
-                float eff_hw, eff_hh;
-                MikuPan_GetFullScreenHalfExtent(&eff_hw, &eff_hh);
-                SceneSetSquare(16, 320.0f - eff_hw, 224.0f - eff_hh, eff_hw * 2.0f, eff_hh * 2.0f, fed->fade_scr.r, fed->fade_scr.g, fed->fade_scr.b, fed->fade_scr.a);
-            }
+            float eff_hw, eff_hh;
+            MikuPan_GetFullScreenHalfExtent(&eff_hw, &eff_hh);
+
+            /// The PS2 queues this square as a priority 16 2D packet, drawn
+            /// over the scene, but this runs before the scene's room and
+            /// models are drawn: queue it so they do not paint over it
+            /// (the end of the prologue fades to white with it).
+            /// The GS draws an untextured square with its colour as it is
+            /// (255 is white), where SetSquare takes 0x80 as white.
+            MikuPan_BeginLate2DOverlayQueue();
+            SceneSetSquare(16, 320.0f - eff_hw, 224.0f - eff_hh, eff_hw * 2.0f, eff_hh * 2.0f,
+                           (fed->fade_scr.r * 0x80 + 0x7f) / 0xff,
+                           (fed->fade_scr.g * 0x80 + 0x7f) / 0xff,
+                           (fed->fade_scr.b * 0x80 + 0x7f) / 0xff,
+                           fed->fade_scr.a);
+            MikuPan_EndLate2DOverlayQueue();
         }
     break;
     case FOD_EFF_FADE_MODEL:
