@@ -954,7 +954,8 @@ void MikuPan_RenderSprite3DWithStateGSAlpha(sceGsTex0* tex, float* buffer,
 }
 
 
-void MikuPan_RenderTexturedTriangles3D(sceGsTex0 *tex, float *buffer, int vertex_count)
+void MikuPan_RenderTexturedTriangles3D(sceGsTex0 *tex, float *buffer, int vertex_count,
+                                      bool homogeneous_clip_space)
 {
     if (vertex_count <= 0)
     {
@@ -971,7 +972,10 @@ void MikuPan_RenderTexturedTriangles3D(sceGsTex0 *tex, float *buffer, int vertex
     MikuPan_SetRenderStateSprite3D();
     MikuPan_GPUSetDepthWrite(0);
     MikuPan_GPUSetDepthFunc(GL_LEQUAL);
-    MikuPan_NormalizeTexturedTriangleDepths(buffer, vertex_count);
+    if (!homogeneous_clip_space)
+    {
+        MikuPan_NormalizeTexturedTriangleDepths(buffer, vertex_count);
+    }
 
     MikuPan_StreamUploadFull(
         GL_ARRAY_BUFFER,

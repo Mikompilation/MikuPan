@@ -6444,7 +6444,7 @@ void SetPond()
         txw[i].alp = ((0x80 - (txw[i].fg / 2) & 0xffff) / 2) + 0x40;
 
         sceVu0RotTransPers(txw[i].iv, slm, wfv, 1);
-        sceVu0RotTransPersF(gl_pos[i], gl_slm, wfv, 0);
+        sceVu0ApplyMatrix(gl_pos[i], gl_slm, wfv);
 
         txw[i].cl = 1;
 
@@ -6476,6 +6476,16 @@ void SetPond()
         float tex_h = EffectTextureHeight(water_tex);
         float water_buffer[32 * 6][12];
 
+        // Preserve clip-space W so the GPU can clip triangles crossing the camera.
+        const auto write_vertex = [&](float *dst, int index)
+        {
+            const TEX_WORK &vertex = txw[index];
+            EffectWriteWaterVertex(dst, vertex.tx, vertex.ty, tex_w, tex_h,
+                                   0x80, 0x80, 0x80, vertex.alp, vertex.fg,
+                                   0x0a, 0x0a, 0x0a, gl_pos[index]);
+            dst[11] = gl_pos[index][3];
+        };
+
         for (i = 0; i < pnumh; i++)
         {
             int out = 0;
@@ -6487,22 +6497,16 @@ void SetPond()
                 int v01 = v00 + vnumw;
                 int v11 = v01 + 1;
 
-                if (txw[v00].cl && txw[v01].cl && txw[v10].cl)
-                {
-                    EffectWriteWaterVertex(&water_buffer[out++][0], txw[v00].tx, txw[v00].ty, tex_w, tex_h, 0x80, 0x80, 0x80, txw[v00].alp, txw[v00].fg, 0x0a, 0x0a, 0x0a, gl_pos[v00]);
-                    EffectWriteWaterVertex(&water_buffer[out++][0], txw[v01].tx, txw[v01].ty, tex_w, tex_h, 0x80, 0x80, 0x80, txw[v01].alp, txw[v01].fg, 0x0a, 0x0a, 0x0a, gl_pos[v01]);
-                    EffectWriteWaterVertex(&water_buffer[out++][0], txw[v10].tx, txw[v10].ty, tex_w, tex_h, 0x80, 0x80, 0x80, txw[v10].alp, txw[v10].fg, 0x0a, 0x0a, 0x0a, gl_pos[v10]);
-                }
-
-                if (txw[v01].cl && txw[v10].cl && txw[v11].cl)
-                {
-                    EffectWriteWaterVertex(&water_buffer[out++][0], txw[v01].tx, txw[v01].ty, tex_w, tex_h, 0x80, 0x80, 0x80, txw[v01].alp, txw[v01].fg, 0x0a, 0x0a, 0x0a, gl_pos[v01]);
-                    EffectWriteWaterVertex(&water_buffer[out++][0], txw[v10].tx, txw[v10].ty, tex_w, tex_h, 0x80, 0x80, 0x80, txw[v10].alp, txw[v10].fg, 0x0a, 0x0a, 0x0a, gl_pos[v10]);
-                    EffectWriteWaterVertex(&water_buffer[out++][0], txw[v11].tx, txw[v11].ty, tex_w, tex_h, 0x80, 0x80, 0x80, txw[v11].alp, txw[v11].fg, 0x0a, 0x0a, 0x0a, gl_pos[v11]);
-                }
+                write_vertex(water_buffer[out++], v00);
+                write_vertex(water_buffer[out++], v01);
+                write_vertex(water_buffer[out++], v10);
+                write_vertex(water_buffer[out++], v01);
+                write_vertex(water_buffer[out++], v10);
+                write_vertex(water_buffer[out++], v11);
             }
 
-            MikuPan_RenderTexturedTriangles3D((sceGsTex0 *)&effdat[water_tex].tex0, &water_buffer[0][0], out);
+            MikuPan_RenderTexturedTriangles3D(
+                (sceGsTex0 *)&effdat[water_tex].tex0, &water_buffer[0][0], out, true);
         }
     }
 

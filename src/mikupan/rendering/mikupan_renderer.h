@@ -261,7 +261,8 @@ void MikuPan_RenderSprite3DWithState(sceGsTex0* tex, float* buffer,
                                      MikuPan_GPUBlendMode blend_mode);
 void MikuPan_RenderSprite3DWithStateGSAlpha(sceGsTex0* tex, float* buffer,
                                             unsigned long gs_alpha);
-void MikuPan_RenderTexturedTriangles3D(sceGsTex0 *tex, float *buffer, int vertex_count);
+void MikuPan_RenderTexturedTriangles3D(sceGsTex0 *tex, float *buffer, int vertex_count,
+                                      bool homogeneous_clip_space = false);
 void MikuPan_RenderUntexturedTriangles3D(float *buffer, int vertex_count,
                                        int depth_mode,
                                        MikuPan_GPUBlendMode blend_mode);
@@ -398,7 +399,8 @@ void MikuPan_RenderShadowSilhouettePrepared(unsigned int* pVUVN, unsigned int *p
                                             const float *shadow_positions,
                                             sceVu0FVECTOR *local_to_world);
 void MikuPan_RenderShadowSilhouette0x80(unsigned int* pVUVN, unsigned int *pPUHead);
-void MikuPan_RenderMeshType0x2(SGDPROCUNITHEADER* pVUVN, SGDPROCUNITHEADER *pPUHead, float* vertices);
+void MikuPan_RenderMeshType0x2(SGDPROCUNITHEADER *pVUVN, SGDPROCUNITHEADER *pPUHead,
+                              const float *vertices, bool packed_shadow_positions = false);
 void MikuPan_FlushTexturedSpriteBatch(void);
 
 u_long GSAlphaToOpenGL(int A, int B, int C, int D, int fix);
