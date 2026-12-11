@@ -13,6 +13,7 @@
 #include "mikupan_profiler.h"
 #include "mikupan_shader.h"
 #include "SDL3/SDL_timer.h"
+#include <bit>
 #include <string.h>
 
 #define MIKUPAN_MESH_BUFFER_CAPACITY (1024 * 1024)
@@ -877,7 +878,8 @@ void MikuPan_RenderMeshType0x82(unsigned int *pVUVN, unsigned int *pPUHead)
     }
 }
 
-void MikuPan_RenderMeshType0x2(SGDPROCUNITHEADER *pVUVN, SGDPROCUNITHEADER *pPUHead, float* vertices)
+void MikuPan_RenderMeshType0x2(SGDPROCUNITHEADER *pVUVN, SGDPROCUNITHEADER *pPUHead,
+                              const float *vertices, bool packed_shadow_positions)
 {
     MIKUPAN_PERF_SCOPE(PERF_SECT_MESH_RENDER);
 
@@ -918,6 +920,24 @@ void MikuPan_RenderMeshType0x2(SGDPROCUNITHEADER *pVUVN, SGDPROCUNITHEADER *pPUH
     SGDVUMESHSTDATA *sgdMeshData = (SGDVUMESHSTDATA *) &sgdVuMeshStRegSet->auiVifCode[3];
     SGDPROCUNITDATA *pProcData = (SGDPROCUNITDATA *) &pPUHead[1];
     sceGsTex0 *mesh_tex_reg = (sceGsTex0 *) ((int64_t) pProcData + 0x18);
+
+    constexpr int max_shadow_vertices = 256;
+    static sceVu0FVECTOR shadow_vertices[max_shadow_vertices][2];
+    if (packed_shadow_positions)
+    {
+        if (is_skin || vertices == nullptr || v->vnum <= 0 || v->vnum > max_shadow_vertices)
+        {
+            return;
+        }
+
+        constexpr sceVu0FVECTOR normal = {0.0f, 1.0f, 0.0f, 0.0f};
+        for (int i = 0; i < v->vnum; ++i)
+        {
+            memcpy(shadow_vertices[i][0], vertices + i * 4, sizeof(sceVu0FVECTOR));
+            memcpy(shadow_vertices[i][1], normal, sizeof(sceVu0FVECTOR));
+        }
+        vertices = shadow_vertices[0][0];
+    }
 
     MikuPan_PipelineInfo *pipeline =
         MikuPan_GetPipelineInfo((enum MikuPan_PipelineType)pipeline_type);
@@ -1040,21 +1060,43 @@ void MikuPan_RenderMeshType0x2(SGDPROCUNITHEADER *pVUVN, SGDPROCUNITHEADER *pPUH
     {
         int vertex_offset = 0;
         int index_write_offset = 0;
+        const int uv_stride = pipeline->buffers[1].attributes[0].stride;
         for (int i = 0; i < GET_NUM_MESH(pPUHead); i++)
         {
             int vertex_count = pMeshInfo[i].uiPointNum;
 
-            if (pPUHead->VUMeshDesc.MeshType.TEX == 1)
+            if (!packed_shadow_positions && pPUHead->VUMeshDesc.MeshType.TEX == 1)
             {
                 MikuPan_FixUV((float*)&sgdMeshData->astData, vertex_count);
             }
 
-            index_write_offset += MikuPan_SetTriangleIndex(
-                g_mesh_buffers_0x2.indices, vertex_count, vertex_offset, index_write_offset);
+            auto *uv = reinterpret_cast<float *>(
+                reinterpret_cast<char *>(g_mesh_buffers_0x2.uvs) + vertex_offset * uv_stride);
+            memcpy(uv, sgdMeshData->astData, (size_t)vertex_count * uv_stride);
 
-            memcpy((char *)g_mesh_buffers_0x2.uvs + vertex_offset * pipeline->buffers[1].attributes[0].stride,
-                   sgdMeshData->astData,
-                   (size_t)vertex_count * pipeline->buffers[1].attributes[0].stride);
+            if (packed_shadow_positions)
+            {
+                for (int j = 2; j < vertex_count; ++j)
+                {
+                    if (std::bit_cast<u_int>(sgdMeshData->astData[j].fT) == 1)
+                    {
+                        continue;
+                    }
+
+                    const int first = vertex_offset + j - 2;
+                    const int reverse = j & 1;
+                    g_mesh_buffers_0x2.indices[index_write_offset++] = first + reverse;
+                    g_mesh_buffers_0x2.indices[index_write_offset++] = first + 1 - reverse;
+                    g_mesh_buffers_0x2.indices[index_write_offset++] = first + 2;
+                }
+
+                MikuPan_FixUV(uv, vertex_count);
+            }
+            else
+            {
+                index_write_offset += MikuPan_SetTriangleIndex(
+                    g_mesh_buffers_0x2.indices, vertex_count, vertex_offset, index_write_offset);
+            }
 
             sgdMeshData = (SGDVUMESHSTDATA *) &sgdMeshData->astData[vertex_count];
             vertex_offset += vertex_count;
