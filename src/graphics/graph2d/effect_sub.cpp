@@ -1664,10 +1664,10 @@ void Set3DPosTexure(sceVu0FMATRIX wlm, DRAW_ENV *de, int texno, float w, float h
             pbuf[ndpkt].fl32[2] = 0.0f;
             pbuf[ndpkt++].fl32[3] = 0.0f;
             
-            pbuf[ndpkt].fl32[0] = (float)r/255.0f;
-            pbuf[ndpkt].fl32[1] = (float)g/255.0f;
-            pbuf[ndpkt].fl32[2] = (float)b/255.0f;
-            pbuf[ndpkt++].fl32[3] = (float)a/128.0f;
+            pbuf[ndpkt].fl32[0] = MikuPan_ConvertOverbrightColor(r);
+            pbuf[ndpkt].fl32[1] = MikuPan_ConvertOverbrightColor(g);
+            pbuf[ndpkt].fl32[2] = MikuPan_ConvertOverbrightColor(b);
+            pbuf[ndpkt++].fl32[3] = MikuPan_ConvertScaleColor(a);
 
             pbuf[ndpkt].fl32[0] = (float)ivec[i][0];
             pbuf[ndpkt].fl32[1] = (float)ivec[i][1];

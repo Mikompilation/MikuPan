@@ -547,7 +547,49 @@ int CalcPartsDeformXYZ(sceVu0IVECTOR vi, sceVu0FVECTOR vf)
     return ret;
 }
 
-void MakePartsDeformPacket(int pnumw, int pnumh, sceVu0FVECTOR *vt, sceVu0FMATRIX wlm, sceVu0FVECTOR *stq, float (*src_uv)[2], u_char *use_alpha, float aprate, u_long tex0)
+static void PrepareGhostGrid(int stride, int count, float (*uv)[2], float (*ndc)[3])
+{
+    // The enemy scripts use unit texture scale. Keep the projected sheet
+    // intact and invert its displacement, bounded by half a grid cell.
+    const int center = count / 2;
+    const float du = fabsf(uv[center + 1][0] - uv[center][0]);
+    const float dv = fabsf(uv[center + stride][1] - uv[center][1]);
+    for (int i = 0; i < count; ++i)
+    {
+        const float x = 2.0f * uv[i][0] - 1.0f;
+        const float y = 1.0f - 2.0f * uv[i][1];
+        const float dx = x - ndc[i][0];
+        const float dy = ndc[i][1] - y;
+        uv[i][0] += 0.5f * dx * du / fmaxf(du + fabsf(dx), 1e-6f);
+        uv[i][1] += 0.5f * dy * dv / fmaxf(dv + fabsf(dy), 1e-6f);
+        ndc[i][0] = x;
+        ndc[i][1] = y;
+    }
+}
+
+// The gameplay emitter has equal red and green (0x404045 or 0x404048).
+// Spread its two independent channels over the neighbouring grid cells.
+static void FilterGhostLight(int stride, int count, const float (*light)[3], float (*soft)[2])
+{
+    constexpr float kernel[] = {1, 4, 6, 4, 1};
+    for (int i = 0; i < count; ++i)
+    {
+        for (int dy = -2; dy <= 2; ++dy)
+        {
+            for (int dx = -2; dx <= 2; ++dx)
+            {
+                const int j = i + dy * stride + dx;
+                if (j < 0 || j >= count || i % stride + dx < 0 || i % stride + dx >= stride)
+                    continue;
+                const float w = kernel[dx + 2] * kernel[dy + 2] / 256.0f;
+                soft[i][0] += light[j][0] * w;
+                soft[i][1] += light[j][2] * w;
+            }
+        }
+    }
+}
+
+void MakePartsDeformPacket(int pnumw, int pnumh, sceVu0FVECTOR *vt, sceVu0FMATRIX wlm, sceVu0FVECTOR *stq, float (*src_uv)[2], u_char *use_alpha, float aprate, u_long tex0, const EFFECT_CONT *deform)
 {
     int i;
     int j;
@@ -722,7 +764,7 @@ void MakePartsDeformPacket(int pnumw, int pnumh, sceVu0FVECTOR *vt, sceVu0FMATRI
      * from the deformed grid. Keeping both in GL screen space avoids mixing
      * PS2 GS coordinates with widescreen GL projection.
      *
-     * Vertex format: [src_u, src_v, unused, unused, rgba, clip_pos].
+     * Ghosts use UV.zw for filtered fan weights and RGB for local weights.
      * ------------------------------------------------------------------- */
     {
         /* Max grid: 17×17 = 289 vertices; max triangles: 16×16×2 = 512. */
@@ -734,6 +776,7 @@ void MakePartsDeformPacket(int pnumw, int pnumh, sceVu0FVECTOR *vt, sceVu0FMATRI
         sceVu0MulMatrix(fslm, *(sceVu0FMATRIX*)MikuPan_GetWorldClipView(), wlm);
 
         int total = (pnumw + 1) * (pnumh + 1);
+        bool ghost = false;
         static float gl_ndc[289][3];   /* NDC (x,y,z) after perspective div */
         static int gl_clip[289];
 
@@ -755,25 +798,45 @@ void MakePartsDeformPacket(int pnumw, int pnumh, sceVu0FVECTOR *vt, sceVu0FMATRI
             gl_ndc[i][0] = gl_ndc[i][1] = gl_ndc[i][2] = 0.0f;
         }
 
-/* Write one vertex into the render_buffer (UV4_COLOUR4_POSITION4). */
-#define WRITE_VERT(idx)                                                   \
-    do {                                                                  \
-        float *_v = render_buffer[out++];                                 \
-        float _a  = (float)((float)use_alpha[(idx)] * aprate)             \
-                    / 128.0f;                                              \
-        _v[0]  = src_uv[(idx)][0];      /* source screen U */             \
-        _v[1]  = src_uv[(idx)][1];      /* source screen V */             \
-        _v[2]  = 0.0f;                                                       \
-        _v[3]  = 0.0f;                                                       \
-        _v[4]  = 1.0f;                  /* 0x80 RGB -> full source copy */ \
-        _v[5]  = 1.0f;                                                       \
-        _v[6]  = 1.0f;                                                       \
-        _v[7]  = _a;                    /* alpha mask */                  \
-        _v[8]  = gl_ndc[(idx)][0];      /* x */                           \
-        _v[9]  = gl_ndc[(idx)][1];      /* y */                           \
-        _v[10] = gl_ndc[(idx)][2];      /* z */                           \
-        _v[11] = 1.0f;                  /* w */                           \
-    } while(0)
+        float light[289][3] = {};
+        float soft[289][2] = {};
+        for (const auto& enemy : ene_wrk)
+        {
+            const bool primary = deform->pnt[1] == &enemy.d_pd;
+            if (!primary && deform->pnt[1] != &enemy.d_pd2)
+                continue;
+
+            // BJob00C typically selects type 23 (live), BJob014 type 19
+            // (history). The second sheet may fall back to a live copy.
+            ghost = true;
+            PrepareGhostGrid(pnumw + 1, total, src_uv, gl_ndc);
+            const auto *fire = static_cast<const EFFECT_CONT *>(enemy.nee);
+            if (primary && fire && fire->dat.uc8[0] == EF_ENEFIRE &&
+                fire->pnt[1] == &enemy.nee_col && enemy.nee_rate > 0.0f &&
+                !efcnt[EF_NEGA].dat.uc8[0])
+            {
+                SampleEnemyFire(fire, src_uv, light, total);
+                FilterGhostLight(pnumw + 1, total, light, soft);
+            }
+            break;
+        }
+
+        const auto write_vertex = [&](int idx) {
+            float *v = render_buffer[out++];
+            const float alpha = use_alpha[idx] * aprate;
+            v[0] = src_uv[idx][0];
+            v[1] = src_uv[idx][1];
+            v[2] = soft[idx][0];
+            v[3] = soft[idx][1];
+            v[4] = ghost ? light[idx][0] : 1.0f;
+            v[5] = ghost ? light[idx][1] : 1.0f;
+            v[6] = ghost ? light[idx][2] : 1.0f;
+            v[7] = (ghost ? (u_char)alpha : alpha) / 128.0f;
+            v[8] = gl_ndc[idx][0];
+            v[9] = gl_ndc[idx][1];
+            v[10] = gl_ndc[idx][2];
+            v[11] = 1.0f;
+        };
 
         for (i = 0; i < m; i++)
         {
@@ -792,21 +855,19 @@ void MakePartsDeformPacket(int pnumw, int pnumh, sceVu0FVECTOR *vt, sceVu0FMATRI
             /* Triangle k: TL (i-1), BL (i+pnumw), TR (i) */
             if (k == 0)
             {
-                WRITE_VERT(i - 1);
-                WRITE_VERT(i + pnumw);
-                WRITE_VERT(i);
+                write_vertex(i - 1);
+                write_vertex(i + pnumw);
+                write_vertex(i);
             }
 
             /* Triangle l: BL (i+pnumw), TR (i), BR (j) */
             if (l == 0)
             {
-                WRITE_VERT(i + pnumw);
-                WRITE_VERT(i);
-                WRITE_VERT(j);
+                write_vertex(i + pnumw);
+                write_vertex(i);
+                write_vertex(j);
             }
         }
-
-#undef WRITE_VERT
 
         if (out > 0)
         {
@@ -814,7 +875,7 @@ void MakePartsDeformPacket(int pnumw, int pnumh, sceVu0FVECTOR *vt, sceVu0FMATRI
                 (sceGsTex0 *)&tex0,
                 &render_buffer[0][0],
                 out,
-                MIKUPAN_DEPTH_LEQUAL);
+                MIKUPAN_DEPTH_LEQUAL, ghost);
         }
         #undef PARTS_DEFORM_MAX_TRI_VERTS
     }
@@ -1368,14 +1429,8 @@ u_char SubPartsDeform1(EFFECT_CONT *ec, u_char num, int page, int sbj, float scl
 
     Reserve2DPacket(0x1000);
 
-    if (page != 0)
-    {
-        MakePartsDeformPacket(pnumw, pnumh, vt, wlm, stq, src_uv, alpha2, aprate, tex0);
-    }
-    else
-    {
-        MakePartsDeformPacket(pnumw, pnumh, vt, wlm, stq, src_uv, alpha1, aprate, tex0);
-    }
+    MakePartsDeformPacket(pnumw, pnumh, vt, wlm, stq, src_uv,
+                          page != 0 ? alpha2 : alpha1, aprate, tex0, ec);
 
     return ret_num;
 }
@@ -1872,7 +1927,7 @@ u_char SubPartsDeform2(EFFECT_CONT *ec, u_char num, int page, int sbj, float scl
     }
 
     Reserve2DPacket(0x1000);
-    MakePartsDeformPacket(pnumw, pnumh, vt, wlm, stq, src_uv, alpha, aprate, tex0);
+    MakePartsDeformPacket(pnumw, pnumh, vt, wlm, stq, src_uv, alpha, aprate, tex0, ec);
 
     return retnum;
 }

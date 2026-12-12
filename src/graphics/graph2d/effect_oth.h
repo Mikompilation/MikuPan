@@ -249,6 +249,7 @@ void* GetSmokePartAddr(void *addr, int type, int lifetime);
 void SetNewItemEffect(NEW_ITEM *nip);
 void CheckItemEffect();
 void SetEneFire(EFFECT_CONT *ec);
+void SampleEnemyFire(const EFFECT_CONT *fire, const float (*uv)[2], float (*light)[3], int count);
 void CallAmuletFire();
 int SetAmuletFire();
 void* ContTorch(void *addr, int type, float *pos, float *pos2, int st, float r, float g, float b, float a, float size, float arate, int tp2, float ar, float sr);

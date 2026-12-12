@@ -68,6 +68,8 @@ struct BlurFrame
 };
 
 static BlurFrame g_blur_frames[2];
+static BlurFrame g_ghost_frame;
+static bool g_ghost_frame_requested = false;
 static int g_blur_capture_slot = 0;
 static int g_photo_capture_suppress_screen_copy_effects = 0;
 static unsigned int g_photo_framebuffer_id = 0;
@@ -532,6 +534,10 @@ void MikuPan_DestroyInternalBuffer()
         }
         g_scene_history_valid[i] = 0;
     }
+    if (g_ghost_frame.texture != 0)
+        MikuPan_GPUReleaseTexture(g_ghost_frame.texture);
+    g_ghost_frame = {};
+    g_ghost_frame_requested = false;
     for (auto& frame : g_blur_frames)
     {
         if (frame.texture != 0)
@@ -971,12 +977,11 @@ static void MikuPan_CopyCurrentSceneToTexture(unsigned int dst_texture_id,
         return;
     }
 
-    MikuPan_GPUCopyTexture(render_back_msaa.texture.id,
-                           dst_texture_id,
-                           render_back_msaa.texture.width,
-                           render_back_msaa.texture.height);
+    const int copied = MikuPan_GPUCopyTexture(
+        render_back_msaa.texture.id, dst_texture_id,
+        render_back_msaa.texture.width, render_back_msaa.texture.height);
 
-    if (valid_flag != NULL)
+    if (valid_flag != NULL && copied)
     {
         *valid_flag = 1;
     }
@@ -1023,10 +1028,13 @@ int MikuPan_CapturePauseScreen(u_int addr)
         return 0;
     }
 
-    MikuPan_GPUCopyTexture(render_back_msaa.texture.id,
-                           g_pause_capture_texture_id,
-                           render_back_msaa.texture.width,
-                           render_back_msaa.texture.height);
+    if (!MikuPan_GPUCopyTexture(render_back_msaa.texture.id,
+                                g_pause_capture_texture_id,
+                                render_back_msaa.texture.width,
+                                render_back_msaa.texture.height))
+    {
+        return 0;
+    }
 
     g_pause_capture_valid = 1;
     return 1;
@@ -1109,10 +1117,13 @@ int MikuPan_CaptureEnemyOutScreen(int slot)
         return 0;
     }
 
-    MikuPan_GPUCopyTexture(render_back_msaa.texture.id,
-                           g_enemy_out_capture_texture_id[slot],
-                           render_back_msaa.texture.width,
-                           render_back_msaa.texture.height);
+    if (!MikuPan_GPUCopyTexture(render_back_msaa.texture.id,
+                                g_enemy_out_capture_texture_id[slot],
+                                render_back_msaa.texture.width,
+                                render_back_msaa.texture.height))
+    {
+        return 0;
+    }
 
     g_enemy_out_capture_valid[slot] = 1;
     return 1;
@@ -1256,10 +1267,14 @@ void MikuPan_ApplyScreenNegative(void)
         return;
     }
 
-    MikuPan_GPUCopyTexture(render_back_msaa.texture.id,
-                           g_screen_negative_scene_copy_id,
-                           render_back_msaa.texture.width,
-                           render_back_msaa.texture.height);
+    if (!MikuPan_GPUCopyTexture(render_back_msaa.texture.id,
+                                g_screen_negative_scene_copy_id,
+                                render_back_msaa.texture.width,
+                                render_back_msaa.texture.height))
+    {
+        MikuPan_ClearScreenNegativeOverlay();
+        return;
+    }
 
     float quad[] = {
         0,1,0,0,   1,1,1,1,   -1,-1,0,1,
@@ -1356,11 +1371,9 @@ void MikuPan_CaptureSceneFeedbackFrame(void)
 
     if (g_scene_history_valid[0])
     {
-        MikuPan_GPUCopyTexture(g_scene_history_id[0],
-                               g_scene_history_id[1],
-                               render_back_msaa.texture.width,
-                               render_back_msaa.texture.height);
-        g_scene_history_valid[1] = 1;
+        g_scene_history_valid[1] = MikuPan_GPUCopyTexture(
+            g_scene_history_id[0], g_scene_history_id[1],
+            render_back_msaa.texture.width, render_back_msaa.texture.height);
     }
     else
     {
@@ -1415,6 +1428,51 @@ int MikuPan_GetPhotoFramebufferHeight(void)
     return g_photo_framebuffer_valid ? g_photo_framebuffer_height : 0;
 }
 
+static BlurFrame CurrentBlurCamera()
+{
+    const auto& info = plyr_wrk.pr_info;
+    const int camera_type = nowcamera == &camera ? info.cam_type : -1;
+    const int camera_number = camera_type == 0 ? info.camera_no :
+                              camera_type == 1 ? info.camera_btl :
+                              camera_type == 2 ? info.camera_drm :
+                              camera_type == 3 ? info.camera_door : -1;
+    return {0, nowcamera, camera_type, camera_number, false};
+}
+
+static bool SameBlurCamera(const BlurFrame& frame, const BlurFrame& view)
+{
+    return frame.valid && frame.camera == view.camera &&
+           frame.camera_type == view.camera_type && frame.camera_number == view.camera_number;
+}
+
+unsigned int MikuPan_RequestGhostFrame(void)
+{
+    g_ghost_frame_requested = true;
+    return nowcamera && SameBlurCamera(g_ghost_frame, CurrentBlurCamera())
+        ? g_ghost_frame.texture : 0;
+}
+
+void MikuPan_CaptureGhostFrame(void)
+{
+    const bool capture = g_ghost_frame_requested && nowcamera &&
+        !MikuPan_ArePhotoCaptureScreenCopyEffectsSuppressed();
+    g_ghost_frame_requested = false;
+    g_ghost_frame.valid = false;
+    if (!capture)
+        return;
+
+    auto frame = CurrentBlurCamera();
+    frame.texture = g_ghost_frame.texture;
+    if (!frame.texture)
+        frame.texture = MikuPan_GPUCreateRenderTextureRGBA8(
+            render_back_msaa.texture.width, render_back_msaa.texture.height);
+    MikuPan_FlushTexturedSpriteBatch();
+    int copied = 0;
+    MikuPan_CopyCurrentSceneToTexture(frame.texture, &copied);
+    frame.valid = copied != 0;
+    g_ghost_frame = frame;
+}
+
 unsigned int MikuPan_RequestPreviousBlurFrame(void)
 {
     if (!nowcamera)
@@ -1422,12 +1480,7 @@ unsigned int MikuPan_RequestPreviousBlurFrame(void)
 
     auto& current = g_blur_frames[g_blur_capture_slot];
     const auto& previous = g_blur_frames[g_blur_capture_slot ^ 1];
-    const auto& info = plyr_wrk.pr_info;
-    const int camera_type = nowcamera == &camera ? info.cam_type : -1;
-    const int camera_number = camera_type == 0 ? info.camera_no :
-                              camera_type == 1 ? info.camera_btl :
-                              camera_type == 2 ? info.camera_drm :
-                              camera_type == 3 ? info.camera_door : -1;
+    const auto view = CurrentBlurCamera();
     if (!current.valid)
     {
         if (current.texture == 0)
@@ -1437,19 +1490,19 @@ unsigned int MikuPan_RequestPreviousBlurFrame(void)
         // Capture before the first temporal blur so its result cannot accumulate.
         int copied = 0;
         MikuPan_CopyCurrentSceneToTexture(current.texture, &copied);
-        current.camera = nowcamera;
-        current.camera_type = camera_type;
-        current.camera_number = camera_number;
+        current.camera = view.camera;
+        current.camera_type = view.camera_type;
+        current.camera_number = view.camera_number;
         current.valid = copied != 0;
     }
 
-    return previous.valid && previous.camera == nowcamera &&
-        previous.camera_type == camera_type && previous.camera_number == camera_number
-        ? previous.texture : 0;
+    return SameBlurCamera(previous, view) ? previous.texture : 0;
 }
 
 void MikuPan_ResetBlurFrameHistory(void)
 {
+    g_ghost_frame.valid = false;
+    g_ghost_frame_requested = false;
     for (auto& frame : g_blur_frames)
         frame.valid = false;
 }

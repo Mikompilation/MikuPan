@@ -7,13 +7,47 @@ struct PSInput
     float4 uColor : TEXCOORD1;
 };
 
+float3 SampleGhostField(float2 uv)
+{
+    // The source is a 640 x 224 field in a 1024 x 256 texture. Filter in
+    // field units so higher render resolutions do not sharpen the warp.
+    float2 stepUV = uFramebufferUvScale.xy / float2(1024.0, 256.0);
+    float3 sum = 4.0 * uTexture.Sample(uTextureSampler, saturate(uv)).rgb;
+    sum += uTexture.Sample(uTextureSampler, saturate(uv + stepUV)).rgb;
+    sum += uTexture.Sample(uTextureSampler, saturate(uv - stepUV)).rgb;
+    sum += uTexture.Sample(uTextureSampler, saturate(uv + float2(stepUV.x, -stepUV.y))).rgb;
+    sum += uTexture.Sample(uTextureSampler, saturate(uv - float2(stepUV.x, -stepUV.y))).rgb;
+    return sum * 0.125;
+}
+
+float4 ResolveGhost(PSInput input, float mask)
+{
+    float3 field = SampleGhostField(input.vUVData.xy);
+    if (uFlags2.w == 7)
+        return float4(field, mask);
+
+    // Approximate repeated MODULATE + additive feedback on the live sheet.
+    // This is a bounded PC transfer curve, independent of the frame rate.
+    // The original fans are still drawn once after the scene effects.
+    float3 spread = input.vUVData.zzw;
+    float3 overlap = lerp(spread, input.uColor.rgb, 0.75);
+    float3 gain = pow(1.0 + saturate(overlap), 8.0);
+    float3 exposed = saturate(field * gain);
+    float2 uv = saturate(input.position.xy / uRenderSize.xy);
+    float3 scene = uTexture.Sample(uTextureSampler, uv).rgb;
+    return float4(lerp(scene, exposed, mask), 1.0);
+}
+
 float4 main(PSInput input) : SV_Target0
 {
-    float mask = clamp(input.uColor.a, 0.0, 1.0);
+    float mask = saturate(input.uColor.a);
     if (mask <= (1.0 / 255.0))
     {
         discard;
     }
+
+    if (uFlags2.w == 6 || uFlags2.w == 7)
+        return ResolveGhost(input, mask);
 
     float2 src_uv;
     float2 dst_uv;

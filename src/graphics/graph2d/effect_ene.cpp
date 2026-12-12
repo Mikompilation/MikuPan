@@ -78,6 +78,24 @@ static void EneWriteTexturedNdcVertex(float *dst, float u, float v, const float 
     dst[11] = 1.0f;
 }
 
+static void EneWriteOverbrightTexturedNdcVertex(float *dst, float u, float v,
+                                                const float *ndc, u_char r,
+                                                u_char g, u_char b, u_char a)
+{
+    dst[0] = u;
+    dst[1] = v;
+    dst[2] = 0.0f;
+    dst[3] = 0.0f;
+    dst[4] = MikuPan_ConvertOverbrightColor(r);
+    dst[5] = MikuPan_ConvertOverbrightColor(g);
+    dst[6] = MikuPan_ConvertOverbrightColor(b);
+    dst[7] = MikuPan_ConvertScaleColor(a);
+    dst[8] = ndc[0];
+    dst[9] = ndc[1];
+    dst[10] = ndc[2];
+    dst[11] = 1.0f;
+}
+
 void InitEffectEne()
 {
     int i;
@@ -3142,8 +3160,12 @@ int SetNewEneOut(int flag, u_char eneno, u_char type, float *bpos, float sc)
 
     if (flag == 1)
     {
+        if (!MikuPan_CaptureEnemyOutScreen(eneno))
+        {
+            return 1;
+        }
+
         flow[eneno] = 0;
-        MikuPan_CaptureEnemyOutScreen(eneno);
         LocalCopyLtoB2(0, (sys_wrk.count + 1 & 1) * 0x8c0);
         LocalCopyLtoL((sys_wrk.count + 1 & 1) * 0x8c0, (sys_wrk.count & 1) * 0x8c0);
 
@@ -3553,7 +3575,7 @@ int SetNewEneOut(int flag, u_char eneno, u_char type, float *bpos, float sc)
                         EneWriteTexturedNdcVertex(
                             grid_tex[outn], u, v, gndc[g],
                             0x80, 0x80, 0x80, (u_char)(alpha1[g] * fa));
-                        EneWriteTexturedNdcVertex(
+                        EneWriteOverbrightTexturedNdcVertex(
                             grid_ovl[outn], u, v, gndc[g],
                             0xa0, 0xc0, 0xff, (u_char)(alpha1[g] * l * fa * 0.5f));
                         outn++;
@@ -3583,13 +3605,25 @@ int SetNewEneOut(int flag, u_char eneno, u_char type, float *bpos, float sc)
                         MIKUPAN_DEPTH_ALWAYS, MIKUPAN_GPU_BLEND_NORMAL);
                 }
 
-                if (!MikuPan_RenderEnemyOutScreenCaptureTriangles(
-                        eneno, &grid_ovl[0][0], outn, MIKUPAN_DEPTH_ALWAYS,
-                        MIKUPAN_GPU_BLEND_NORMAL))
-                {
-                    MikuPan_RenderTexturedTriangles3DWithState(
+                unsigned int capture_texture = 0;
+                const int has_capture = MikuPan_GetEnemyOutScreenCaptureTexture(
+                    eneno, &capture_texture, NULL, NULL);
+                if (!has_capture ||
+                    !MikuPan_RenderScreenCopyTriangles3DDirectUvGSAlpha(
                         (sceGsTex0*)&overlay_tex0, &grid_ovl[0][0], outn,
-                        MIKUPAN_DEPTH_ALWAYS, MIKUPAN_GPU_BLEND_NORMAL);
+                        MIKUPAN_DEPTH_ALWAYS,
+                        SCE_GS_SET_ALPHA_1(SCE_GS_ALPHA_CS, SCE_GS_ALPHA_CD,
+                                           SCE_GS_ALPHA_AS, SCE_GS_ALPHA_CD, 0),
+                        true, false, capture_texture))
+                {
+                    if (!MikuPan_RenderEnemyOutScreenCaptureTriangles(
+                            eneno, &grid_ovl[0][0], outn, MIKUPAN_DEPTH_ALWAYS,
+                            MIKUPAN_GPU_BLEND_NORMAL))
+                    {
+                        MikuPan_RenderTexturedTriangles3DWithState(
+                            (sceGsTex0*)&overlay_tex0, &grid_ovl[0][0], outn,
+                            MIKUPAN_DEPTH_ALWAYS, MIKUPAN_GPU_BLEND_NORMAL);
+                    }
                 }
             }
         }

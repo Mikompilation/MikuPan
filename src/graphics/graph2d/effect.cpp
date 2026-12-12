@@ -2389,6 +2389,8 @@ void EffectControl(int no)
             RunCamPush();
             tes_p20();
             EffectZSort2();
+            // The next field's local deformation samples the accumulated fire, before HUD.
+            MikuPan_CaptureGhostFrame();
             RunCamSearch();
             RunCamView();
             tes_p21();

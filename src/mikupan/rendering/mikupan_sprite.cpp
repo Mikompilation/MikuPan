@@ -744,6 +744,13 @@ static void MikuPan_RenderSprite2DGSAlphaInternal(
                 MIKUPAN_GPU_BLEND_SUBTRACTIVE, nearest_sampler);
             break;
 
+        case MIKUPAN_GS_ALPHA_SRC_MINUS_DST_ALPHA:
+            /* Cs * As - Cd * As = (Cs - Cd) * As */
+            MikuPan_RenderSprite2DInternal(
+                tex, buffer, depth_test, depth_write, depth_func, SPRITE_SHADER,
+                MIKUPAN_GPU_BLEND_SRC_MINUS_DST_ALPHA, nearest_sampler);
+            break;
+
         case MIKUPAN_GS_ALPHA_ADDITIVE:
             /* Cs * As + Cd */
             MikuPan_RenderSprite2DInternal(
@@ -1167,11 +1174,10 @@ static int MikuPan_UpdateScreenCopyTexture(sceGsTex0 *tex, bool use_feedback = f
         g_screen_copy_uv_offset[1] +
         (PS2_CENTER_Y / (float)texture_h) * g_screen_copy_uv_scale[1];
 
-    MikuPan_GPUCopyTexture(source_texture,
-                           g_screen_copy_texture,
-                           copy_w,
-                           copy_h);
-    return 1;
+    return MikuPan_GPUCopyTexture(source_texture,
+                                  g_screen_copy_texture,
+                                  copy_w,
+                                  copy_h);
 }
 
 void MikuPan_RenderUntexturedTriangles3D(float *buffer, int vertex_count, int depth_mode, MikuPan_GPUBlendMode blend_mode)
@@ -1494,7 +1500,8 @@ bool MikuPan_RenderScreenCopyTriangles3DDirectUvGSAlpha(sceGsTex0 *tex,
                                                         int depth_mode,
                                                         u_long gs_alpha,
                                                         bool refresh_copy,
-                                                        bool use_previous_blur_frame)
+                                                        bool use_previous_blur_frame,
+                                                        unsigned int source_texture_override)
 {
     if (vertex_count <= 0 || MikuPan_ArePhotoCaptureScreenCopyEffectsSuppressed())
     {
@@ -1505,9 +1512,11 @@ bool MikuPan_RenderScreenCopyTriangles3DDirectUvGSAlpha(sceGsTex0 *tex,
 
     if (refresh_copy)
     {
-        const unsigned int previous = use_previous_blur_frame
+        const unsigned int previous = source_texture_override == 0 && use_previous_blur_frame
             ? MikuPan_RequestPreviousBlurFrame() : 0;
-        const unsigned int source = previous != 0 ? previous : render_back_msaa.texture.id;
+        const unsigned int source = source_texture_override != 0
+            ? source_texture_override
+            : previous != 0 ? previous : render_back_msaa.texture.id;
         if (!MikuPan_UpdateScreenCopyTexture(tex, false, source))
         {
             return false;
@@ -1814,7 +1823,7 @@ void MikuPan_RenderFinderViewportBlurTriangles3D(sceGsTex0 *tex,
     MikuPan_RestoreParticleTriangleState();
 }
 
-void MikuPan_RenderScreenCopyTriangles3DSTQ(sceGsTex0 *tex, float *buffer, int vertex_count, int depth_mode)
+void MikuPan_RenderScreenCopyTriangles3DSTQ(sceGsTex0 *tex, float *buffer, int vertex_count, int depth_mode, bool parts_deform)
 {
     if (vertex_count <= 0)
     {
@@ -1828,7 +1837,15 @@ void MikuPan_RenderScreenCopyTriangles3DSTQ(sceGsTex0 *tex, float *buffer, int v
 
     MikuPan_FlushTexturedSpriteBatch();
 
-    if (!MikuPan_UpdateScreenCopyTexture(tex))
+    // SubPartsDeform1 explicitly selects the other GS framebuffer for its trail.
+    // Blend that texture over the live target, never over a second history sample.
+    const bool trail = parts_deform && tex && MikuPan_IsPs2MainFramebufferAddress(tex->TBP0);
+    const unsigned int previous = trail ? MikuPan_RequestGhostFrame() : 0;
+    if (trail && !previous)
+    {
+        return;
+    }
+    if (!MikuPan_UpdateScreenCopyTexture(tex, false, previous))
     {
         return;
     }
@@ -1846,7 +1863,8 @@ void MikuPan_RenderScreenCopyTriangles3DSTQ(sceGsTex0 *tex, float *buffer, int v
     MikuPan_SetUniform2fToCurrentShader(g_screen_copy_content_uv_max[0],
                                         g_screen_copy_content_uv_max[1],
                                         "uFramebufferContentUvMax");
-    MikuPan_SetUniform1iToCurrentShader(2, "uUseScreenPos");
+    const int sample_mode = trail ? 7 : (parts_deform ? 6 : 2);
+    MikuPan_SetUniform1iToCurrentShader(sample_mode, "uUseScreenPos");
     MikuPan_SetUniform2fToCurrentShader((float)g_screen_copy_w,
                                         (float)g_screen_copy_h,
                                         "uRenderSize");

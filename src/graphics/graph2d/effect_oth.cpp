@@ -1542,6 +1542,9 @@ int draw_distortion_particles(sceVu0FMATRIX *local_screen,
                 vf27[1] = tmp[1] + st_add[1] + warp_add[1];
                 vf27[2] = tmp[2] + st_add[2] + warp_add[2];
                 vf27[3] = tmp[3] + st_add[3] + warp_add[3];
+                const u_char alpha_byte = EffectClampColor((int)p[1][3]);
+                const float ca = (type == 10 || type == 11)
+                    ? alpha_byte / 128.0f : MikuPan_ConvertScaleColor(alpha_byte);
 
                 if (gl_visible
                     && can_render_gl
@@ -1572,8 +1575,6 @@ int draw_distortion_particles(sceVu0FMATRIX *local_screen,
                     float cr;
                     float cg;
                     float cb;
-                    float ca = MikuPan_ConvertScaleColor(EffectClampColor((int)p[1][3]));
-
                     // GS modulation uses 0x80 as unity, leaving room for overbright tint.
                     if (dtex != 0)
                     {
@@ -1918,6 +1919,75 @@ void sceVu0ViewClipMatrix(sceVu0FMATRIX vc, float scrw, float scrh, float scrz, 
     vc[3][3] = 0.0f;
 }
 
+static constexpr float enemy_fire_scale = 3.8f;
+
+static void HeatHazeWorldMatrix(sceVu0FMATRIX world, float *pos, float *pos2)
+{
+    float rx = 0.0f;
+    float rz = 0.0f;
+    if (pos2)
+        Get2PosRot2(pos2, pos, &rx, &rz);
+
+    sceVu0UnitMatrix(world);
+    world[0][0] = world[1][1] = world[2][2] = 25.0f;
+    sceVu0RotMatrixX(world, world, rx);
+    sceVu0RotMatrixZ(world, world, -rz);
+    sceVu0TransMatrix(world, world, pos);
+}
+
+// IG2 precedes SetEneFire in IG31. Read the same live fan vertices before
+// ContHeatHaze advances them, without emitting particles or consuming RNG.
+void SampleEnemyFire(const EFFECT_CONT *fire, const float (*uv)[2], float (*light)[3], int count)
+{
+    const auto *haze = static_cast<const HEAT_HAZE *>(fire->pnt[3]);
+    if (!haze || !fire->pnt[0] || !fire->pnt[2] || camera.fov <= 0.0f ||
+        ingame_wrk.mode == INGAME_MODE_MENU || (ingame_wrk.stts & INGAME_STTS_DSP3D_OFF))
+        return;
+
+    sceVu0FMATRIX world, local_clip, local_screen;
+    HeatHazeWorldMatrix(world, (float *)fire->pnt[0], (float *)fire->pnt[4]);
+    sceVu0MulMatrix(local_clip, *(sceVu0FMATRIX*)MikuPan_GetWorldClipView(), world);
+    sceVu0MulMatrix(local_screen, SgWSMtx, world);
+    const float size = *(const float *)fire->pnt[2] * enemy_fire_scale / camera.fov;
+    float half_w, half_h;
+    MikuPan_GetFullScreenHalfExtent(&half_w, &half_h);
+
+    for (const PARTICLE& particle : haze->particles)
+    {
+        if (particle.color[3] < 1.0f)
+            continue;
+
+        sceVu0FVECTOR clip, projected;
+        EffectTransformPoint(clip, &local_clip, particle.position);
+        if (clip[3] <= 0.0f || EffectGetClipFlags(clip))
+            continue;
+        EffectTransformPoint(projected, &local_screen, particle.position);
+        if (projected[3] <= 0.0f || size <= 0.0f)
+            continue;
+
+        // GS Y is in fields. The half-height fan becomes square in frame pixels.
+        const float x = projected[0] / projected[3] - 2048.0f;
+        const float y = (projected[1] / projected[3] - 2048.0f) * 2.0f;
+        const float inv_radius = projected[3] / size;
+        const float alpha = EffectClampColor((int)particle.color[3]) / 128.0f;
+        float rgb[3];
+        const float gray = (particle.color[0] + particle.color[1] + particle.color[2]) / 3.0f;
+        for (int c = 0; c < 3; ++c)
+            rgb[c] = EffectClampColor((int)(monochrome_mode ? gray : particle.color[c])) / 128.0f;
+
+        for (int i = 0; i < count; ++i)
+        {
+            const float dx = (2.0f * uv[i][0] - 1.0f) * half_w - x;
+            const float dy = (2.0f * uv[i][1] - 1.0f) * half_h - y;
+            // Barycentric weight of the centre in the four GS fan triangles.
+            const float coverage = 1.0f - (fabsf(dx) + fabsf(dy)) * inv_radius;
+            if (coverage > 0.0f)
+                for (int c = 0; c < 3; ++c)
+                    light[i][c] += coverage * alpha * rgb[c];
+        }
+    }
+}
+
 void* ContHeatHaze(void *addr, int type, float *pos, float *pos2, int st, float r, float g, float b, float a, float size, float arate)
 {
     static float pcnt1;
@@ -1952,7 +2022,7 @@ void* ContHeatHaze(void *addr, int type, float *pos, float *pos2, int st, float 
     n1 = 25;
     n2 = 12;
 
-    escl = 3.8f;
+    escl = enemy_fire_scale;
 
     if (addr == NULL)
     {
@@ -2013,18 +2083,6 @@ void* ContHeatHaze(void *addr, int type, float *pos, float *pos2, int st, float 
         float fx;
         float fy;
         float fz;
-        float rx;
-        float rz;
-
-        if (pos2 == NULL)
-        {
-            rx = 0.0f;
-            rz = 0.0f;
-        }
-        else
-        {
-            Get2PosRot2(pos2, pos, &rx, &rz);
-        }
 
         fx = (pos[0] - camera.p[0]) * (pos[0] - camera.p[0]);
         fy = (pos[1] - camera.p[1]) * (pos[1] - camera.p[1]);
@@ -2032,13 +2090,7 @@ void* ContHeatHaze(void *addr, int type, float *pos, float *pos2, int st, float 
 
         lng = SgSqrtf(fx + fy + fz);
 
-        sceVu0UnitMatrix(work);
-
-        work[0][0] = work[1][1] = work[2][2] = 25.0f;
-
-        sceVu0RotMatrixX(work, work, rx);
-        sceVu0RotMatrixZ(work, work, -rz);
-        sceVu0TransMatrix(local_world, work, pos);
+        HeatHazeWorldMatrix(local_world, pos, pos2);
         sceVu0MulMatrix(local_screen, SgWSMtx, local_world);
         sceVu0MulMatrix(local_clip, SgCMtx, local_world);
         sceVu0MulMatrix(gl_local_clip, *(sceVu0FMATRIX*)MikuPan_GetWorldClipView(), local_world);

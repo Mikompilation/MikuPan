@@ -106,6 +106,10 @@ MikuPan_GPUBlendMode MikuPan_GPUBlendModeFromGSAlpha(u_long gs_alpha)
         case MIKUPAN_GS_ALPHA_DST_MINUS_SRC:
             return MIKUPAN_GPU_BLEND_SRC_TIMES_DST_ADD;
 
+        case MIKUPAN_GS_ALPHA_SRC_MINUS_DST_ALPHA:
+            /* (Cs - Cd) * As + 0, used by the PS2 contrast pass. */
+            return MIKUPAN_GPU_BLEND_SRC_MINUS_DST_ALPHA;
+
         case MIKUPAN_GS_ALPHA_NORMAL:
         default:
             return MIKUPAN_GPU_BLEND_NORMAL;
@@ -3111,14 +3115,14 @@ int MikuPan_GPUDepthQueryPointVisibleWorld(const float world_pos[4])
         world_pos, 320.0f, 112.0f);
 }
 
-void MikuPan_GPUCopyTexture(unsigned int src_texture_id,
-                            unsigned int dst_texture_id, int width, int height)
+int MikuPan_GPUCopyTexture(unsigned int src_texture_id,
+                           unsigned int dst_texture_id, int width, int height)
 {
     GPUTextureEntry* src = TextureEntry(src_texture_id);
     GPUTextureEntry* dst = TextureEntry(dst_texture_id);
     if (src == NULL || dst == NULL || width <= 0 || height <= 0)
     {
-        return;
+        return 0;
     }
 
     if (src_texture_id == g_scene_texture_id)
@@ -3133,9 +3137,14 @@ void MikuPan_GPUCopyTexture(unsigned int src_texture_id,
     dst_loc.texture = dst->texture;
 
     SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(g_cmd);
+    if (copy == NULL)
+    {
+        return 0;
+    }
     SDL_CopyGPUTextureToTexture(copy, &src_loc, &dst_loc, (Uint32) width,
                                 (Uint32) height, 1, true);
     SDL_EndGPUCopyPass(copy);
+    return 1;
 }
 
 unsigned int MikuPan_GPURegisterVertexArray(int pipeline_type,
@@ -3302,6 +3311,13 @@ static SDL_GPUGraphicsPipeline* GetPipeline(unsigned int primitive)
             blend.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
             blend.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
             blend.color_blend_op = SDL_GPU_BLENDOP_REVERSE_SUBTRACT;
+            break;
+
+        case MIKUPAN_GPU_BLEND_SRC_MINUS_DST_ALPHA:
+            /* Cs * As - Cd * As = (Cs - Cd) * As */
+            blend.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+            blend.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+            blend.color_blend_op = SDL_GPU_BLENDOP_SUBTRACT;
             break;
 
         case MIKUPAN_GPU_BLEND_SRC_TIMES_DST_ADD:

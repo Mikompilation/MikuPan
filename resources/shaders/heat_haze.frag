@@ -61,6 +61,15 @@ void main()
         dst_uv = src_uv;
         modulate = true;
     }
+    else if (uUseScreenPos == 4)
+    {
+        vec2 screen_uv = clamp(vec2(gl_FragCoord.x / uRenderSize.x,
+                                    1.0 - gl_FragCoord.y / uRenderSize.y),
+                               vec2(0.0), vec2(1.0));
+        src_uv = screen_uv;
+        dst_uv = screen_uv;
+        modulate = true;
+    }
     else if (uUseScreenPos == 5)
     {
         src_uv = clamp(vUVData.xy, vec2(0.0), vec2(1.0));

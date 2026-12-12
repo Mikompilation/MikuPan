@@ -427,7 +427,7 @@ float SgACosf(float ccos)
 {
     float sqrt;
 
-    if (isnan(1.0f - ccos * ccos))
+    if (std::isnan(1.0f - ccos * ccos))
     {
         sqrt = 0.0f;
     }

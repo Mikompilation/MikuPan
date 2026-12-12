@@ -1505,6 +1505,8 @@ static const char* MikuPanUIDebugBlendModeName(MikuPan_GPUBlendMode mode)
         return "additive";
     case MIKUPAN_GPU_BLEND_SUBTRACTIVE:
         return "subtractive";
+    case MIKUPAN_GPU_BLEND_SRC_MINUS_DST_ALPHA:
+        return "src-dst-alpha";
     case MIKUPAN_GPU_BLEND_SRC_TIMES_DST_ADD:
         return "src*dst+dst";
     case MIKUPAN_GPU_BLEND_NORMAL:
