@@ -36,6 +36,7 @@ typedef struct {
 typedef struct {
 	u_short item_no;
 	u_char disp;
+	u_char room_id;
 	sceVu0FVECTOR pos;
 } ITEM_DISP_WRK;
 

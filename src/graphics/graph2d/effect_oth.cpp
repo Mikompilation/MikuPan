@@ -2677,9 +2677,10 @@ void CheckItemEffect()
     while (i < 2)
     {
         j = 0;
-        while (item_dsp_wrk[i][j].item_no != 0xffff)
+        while (j < 16 && item_dsp_wrk[i][j].item_no != 0xffff)
         {
-            if (item_dsp_wrk[i][j].disp != 0)
+            if (item_dsp_wrk[i][j].room_id == room_wrk.disp_no[i] &&
+                item_dsp_wrk[i][j].disp != 0 && n < 24)
             {
                 Vu0CopyVector(item_heat_wpos[n], item_dsp_wrk[i][j].pos);
                 item_heat_num[n] = item_dsp_wrk[i][j].item_no;
@@ -2692,13 +2693,16 @@ void CheckItemEffect()
         i++;
     }
 
-    item_heat_num[n] = -1;
+    if (n < 24)
+    {
+        item_heat_num[n] = -1;
+    }
 
     i = 0;
-    while (item_heat_onum[i] != -1)
+    while (i < 24 && item_heat_onum[i] != -1)
     {
         j = 0;
-        while (item_heat_num[j] != -1)
+        while (j < 24 && item_heat_num[j] != -1)
         {
             if (item_heat_onum[i] == item_heat_num[j])
             {
@@ -2714,7 +2718,7 @@ void CheckItemEffect()
 
     i = 0;
     num = 0;
-    while (item_heat_onum[i] != -1)
+    while (i < 24 && item_heat_onum[i] != -1)
     {
         if (iwo[i] == 0 || num >= 16)
         {
@@ -2740,7 +2744,7 @@ void CheckItemEffect()
     }
 
     i = 0;
-    while (item_heat_num[i] != -1)
+    while (i < 24 && item_heat_num[i] != -1)
     {
         if (iwn[i] == 0 && num < 16)
         {

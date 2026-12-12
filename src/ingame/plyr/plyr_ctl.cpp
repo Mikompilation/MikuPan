@@ -5598,7 +5598,8 @@ u_char NeckTargetItemChk(sceVu0FVECTOR p)
 
     for (i = 0; i < 16; i++)
     {
-        if (item_dsp_wrk[0][i].item_no != 0xffff)
+        if (item_dsp_wrk[0][i].item_no != 0xffff &&
+            item_dsp_wrk[0][i].room_id == room_wrk.disp_no[0])
         {
             if (item_dsp_wrk[0][i].pos[1] < plyr_wrk.move_box.pos[1] + -1000.0f)
             {

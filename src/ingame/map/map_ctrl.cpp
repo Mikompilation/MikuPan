@@ -218,6 +218,7 @@ void MapCtrlMain()
 
     DoorCtrlMain();
     FurnCtrlMain();
+    ItemDispCtrl();
     FActWrkMain();
     GetNowOpenEvent();
     GetNowOpenFindAct();

@@ -438,9 +438,11 @@ void InGameMain()
         
         tmp_room_no = room_wrk.disp_no[1];
         
-        if (ChkNextRoomIsInsite() == 0xff)
+        const bool hide_next_room = ChkNextRoomIsInsite() == 0xff;
+        if (hide_next_room)
         {
             room_wrk.disp_no[1] = 0xff;
+            SetItemDispData(1);
         }
         
         NakasuHazeSet();
@@ -449,6 +451,10 @@ void InGameMain()
         gra2dDraw(GRA2D_CALL_IG2);
         
         room_wrk.disp_no[1] = tmp_room_no;
+        if (hide_next_room)
+        {
+            SetItemDispData(1);
+        }
     }
     
     AnaPonChk();

@@ -96,12 +96,25 @@ static ITM_EFF_WRK iew;
 
 #define PI 3.1415927f
 
+static void ResetItemDisplayWork()
+{
+    for (int room = 0; room < 2; room++)
+    {
+        for (int slot = 0; slot < 16; slot++)
+        {
+            item_dsp_wrk[room][slot] = {};
+            item_dsp_wrk[room][slot].item_no = 0xffff;
+            item_dsp_wrk[room][slot].room_id = 0xff;
+        }
+    }
+}
+
 void NewgameItemInit()
 {
     memset(poss_item, 0, sizeof(poss_item));
     memset(poss_file, 0, sizeof(poss_file));
     memset(flm_exp_flg, 0, sizeof(flm_exp_flg));
-    memset(item_dsp_wrk, 0, sizeof(item_dsp_wrk));
+    ResetItemDisplayWork();
 
     iew = {};
     msg = {};
@@ -119,7 +132,7 @@ void NewgameItemInit2()
         memset(flm_exp_flg, 0, sizeof(flm_exp_flg));
     }
 
-    memset(item_dsp_wrk, 0, sizeof(item_dsp_wrk));
+    ResetItemDisplayWork();
 
     iew = {};
     msg = {};
@@ -155,7 +168,7 @@ void MissionSelectItemInit()
 
 void MenuItemInit()
 {
-    memset(&item_dsp_wrk, 0, sizeof(item_dsp_wrk));
+    ResetItemDisplayWork();
 
     iew = {};
     msg = {};
@@ -165,7 +178,7 @@ void MenuItemInit()
 
 void LoadgameMenuItemInit()
 {
-    memset(&item_dsp_wrk, 0, sizeof(item_dsp_wrk));
+    ResetItemDisplayWork();
 
     iew = {};
     msg = {};

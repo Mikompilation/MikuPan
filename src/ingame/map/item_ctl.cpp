@@ -273,7 +273,8 @@ void SetItemDispData(u_char id)
 
     for (i = 0; i < 16; i++)
     {
-        item_dsp_wrk[id][i].item_no = -1;
+        item_dsp_wrk[id][i].item_no = 0xffff;
+        item_dsp_wrk[id][i].room_id = 0xff;
     }
 
     if (room_wrk.disp_no[id] == 0xff)
@@ -297,6 +298,7 @@ void SetItemDispData(u_char id)
                 }
 
                 item_dsp_wrk[id][dsp_no].item_no = i;
+                item_dsp_wrk[id][dsp_no].room_id = room_wrk.disp_no[id];
 
                 item_dsp_wrk[id][dsp_no].pos[0] = map_item_dat[i].pos_x + room_wrk.pos[id][0];
                 item_dsp_wrk[id][dsp_no].pos[1] = map_item_dat[i].pos_y + room_wrk.pos[id][1];
@@ -325,6 +327,7 @@ void SetItemDispData(u_char id)
                     item_dsp_wrk[id][dsp_no].disp = map_file_dat[i][j].map_dsp;
 
                     item_dsp_wrk[id][dsp_no].item_no = item_no;
+                    item_dsp_wrk[id][dsp_no].room_id = room_wrk.disp_no[id];
 
                     item_dsp_wrk[id][dsp_no].pos[0] = map_file_dat[i][j].pos_x + room_wrk.pos[id][0];
                     item_dsp_wrk[id][dsp_no].pos[1] = map_file_dat[i][j].pos_y + room_wrk.pos[id][1];
@@ -367,7 +370,8 @@ int GetMapItemJudge()
                     continue;
                 }
 
-                if (item_dsp_wrk[i][j].item_no == 0xffff)
+                if (item_dsp_wrk[i][j].item_no == 0xffff ||
+                    item_dsp_wrk[i][j].room_id != room_wrk.disp_no[i])
                 {
                     continue;
                 }

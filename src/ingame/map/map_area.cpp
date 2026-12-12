@@ -9,6 +9,7 @@
 #include "ingame/ig_glob.h"
 #include "ingame/map/door_ctl.h"
 #include "ingame/map/furn_ctl.h"
+#include "ingame/map/item_ctl.h"
 #include "ingame/map/map_area.h"
 #include "main/glob.h"
 
@@ -320,6 +321,7 @@ void ClearDispRoom(int wrk_no)
     u_char room_no;
 
     room_wrk.disp_no[wrk_no] = 0xff;
+    SetItemDispData((u_char)wrk_no);
 
     for (i = 0; i < 60; i++)
     {
