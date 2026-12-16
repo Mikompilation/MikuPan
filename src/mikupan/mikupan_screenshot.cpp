@@ -4,10 +4,11 @@
 #include "debug/mikupan_logging_c.h"
 #include "mikupan/rendering/mikupan_renderer.h"
 
+#include <SDL3/SDL_iostream.h>
+#include <SDL3/SDL_time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 
 MIKUPAN_NAMESPACE_BEGIN
@@ -61,13 +62,13 @@ static void put_u32_be(unsigned char *p, unsigned int v)
     p[3] = (unsigned char)((v >>  0) & 0xff);
 }
 
-static int write_chunk(FILE *f, const char *type4, const unsigned char *data, size_t len)
+static int write_chunk(SDL_IOStream *f, const char *type4, const unsigned char *data, size_t len)
 {
     unsigned char hdr[8];
     put_u32_be(hdr, (unsigned int) len);
     memcpy(hdr + 4, type4, 4);
-    if (fwrite(hdr, 1, 8, f) != 8) return 0;
-    if (len > 0 && fwrite(data, 1, len, f) != len) return 0;
+    if (SDL_WriteIO(f, hdr, 8) != 8) return 0;
+    if (len > 0 && SDL_WriteIO(f, data, len) != len) return 0;
 
     unsigned int crc = 0xffffffffu;
     crc = crc32_update(crc, (const unsigned char *) type4, 4);
@@ -76,7 +77,7 @@ static int write_chunk(FILE *f, const char *type4, const unsigned char *data, si
 
     unsigned char crc_be[4];
     put_u32_be(crc_be, crc);
-    return fwrite(crc_be, 1, 4, f) == 4;
+    return SDL_WriteIO(f, crc_be, 4) == 4;
 }
 
 static int MikuPan_ScreenshotWritePngInternal(
@@ -91,12 +92,13 @@ static int MikuPan_ScreenshotWritePngInternal(
         return 0;
     }
 
-    FILE *f = fopen(path, "wb");
+    // Through SDL, which takes the path as UTF-8 on every platform.
+    SDL_IOStream *f = SDL_IOFromFile(path, "wb");
     if (f == NULL) return 0;
 
     // PNG signature
     static const unsigned char sig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
-    if (fwrite(sig, 1, 8, f) != 8) { fclose(f); return 0; }
+    if (SDL_WriteIO(f, sig, 8) != 8) { SDL_CloseIO(f); return 0; }
 
     // IHDR
     unsigned char ihdr[13];
@@ -107,7 +109,7 @@ static int MikuPan_ScreenshotWritePngInternal(
     ihdr[10] = 0;  // compression method (must be 0)
     ihdr[11] = 0;  // filter method (must be 0)
     ihdr[12] = 0;  // interlace: none
-    if (!write_chunk(f, "IHDR", ihdr, sizeof(ihdr))) { fclose(f); return 0; }
+    if (!write_chunk(f, "IHDR", ihdr, sizeof(ihdr))) { SDL_CloseIO(f); return 0; }
 
     // Build the filtered scan-line buffer (filter byte 0 = "None" per row).
     const size_t channel_count = preserve_alpha ? 4u : 3u;
@@ -115,7 +117,7 @@ static int MikuPan_ScreenshotWritePngInternal(
     const size_t row_bytes = (size_t) width * channel_count;
     const size_t filtered_size = (size_t) height * (1u + row_bytes);
     unsigned char *filtered = (unsigned char *) malloc(filtered_size);
-    if (filtered == NULL) { fclose(f); return 0; }
+    if (filtered == NULL) { SDL_CloseIO(f); return 0; }
     for (int y = 0; y < height; y++)
     {
         unsigned char *dst = filtered + (size_t) y * (1u + row_bytes);
@@ -144,7 +146,7 @@ static int MikuPan_ScreenshotWritePngInternal(
     size_t zlib_cap = 2 /* CMF+FLG */ + filtered_size
         + num_blocks * 5u + 4 /* adler */;
     unsigned char *zlib = (unsigned char *) malloc(zlib_cap);
-    if (zlib == NULL) { free(filtered); fclose(f); return 0; }
+    if (zlib == NULL) { free(filtered); SDL_CloseIO(f); return 0; }
 
     size_t zo = 0;
     // CMF=0x78 (deflate, 32K window). FLG chosen so (CMF*256+FLG) % 31 == 0.
@@ -183,7 +185,7 @@ static int MikuPan_ScreenshotWritePngInternal(
 
     if (ok) ok = write_chunk(f, "IEND", NULL, 0);
 
-    fclose(f);
+    if (!SDL_CloseIO(f)) ok = 0;
     return ok;
 }
 
@@ -233,17 +235,14 @@ void MikuPan_ScreenshotCaptureIfRequested(int drawable_w, int drawable_h)
     }
 
     char filename[128];
-    time_t t = time(NULL);
-    struct tm lt;
-#if defined(_WIN32)
-    localtime_s(&lt, &t);
-#else
-    localtime_r(&t, &lt);
-#endif
+    SDL_Time now = 0;
+    SDL_DateTime lt = {};
+    SDL_GetCurrentTime(&now);
+    SDL_TimeToDateTime(now, &lt, true);
     snprintf(filename, sizeof(filename),
              "mikupan_screenshot_%04d%02d%02d_%02d%02d%02d.png",
-             lt.tm_year + 1900, lt.tm_mon + 1, lt.tm_mday,
-             lt.tm_hour, lt.tm_min, lt.tm_sec);
+             lt.year, lt.month, lt.day,
+             lt.hour, lt.minute, lt.second);
 
     char path[1024];
     if (!MikuPan_ResolveUserPath(filename, path, sizeof(path)))

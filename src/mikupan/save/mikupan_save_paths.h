@@ -17,6 +17,12 @@ inline std::string PathUtf8(const std::filesystem::path &path)
     const auto text = path.u8string();
     return {reinterpret_cast<const char *>(text.data()), text.size()};
 }
+// The same with forward slashes on every platform.
+inline std::string PathGenericUtf8(const std::filesystem::path &path)
+{
+    const auto text = path.generic_u8string();
+    return {reinterpret_cast<const char *>(text.data()), text.size()};
+}
 inline bool IsModernSaveFilename(const std::filesystem::path& path)
 {
     return PathUtf8(path.filename()).rfind("MikuPanSave", 0) == 0

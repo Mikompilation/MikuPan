@@ -5,6 +5,7 @@
 #include "mikupan/io/mikupan_disc_image.h"
 #include "mikupan/io/mikupan_undub.h"
 #include "mikupan/mikupan_config.h"
+#include "mikupan/save/mikupan_save_paths.h"
 #include "mikupan/debug/mikupan_logging.h"
 #include "mikupan/ui/mikupan_ui.h"
 #include "spdlog/spdlog.h"
@@ -125,15 +126,15 @@ MIKUPAN_EXTERN_C const char *MikuPan_GetBaseDirectory(void)
         namespace fs = std::filesystem;
         std::error_code ec;
         const fs::path probe_dir = fs::path("resources") / "shaders";
-        if (!fs::is_directory(fs::path(cached) / probe_dir, ec))
+        if (!fs::is_directory(fs::u8path(cached) / probe_dir, ec))
         {
             /* "<dir>/Resources/" -> parent_path() twice strips the trailing
              * separator component and then "Resources". */
             const fs::path parent =
-                fs::path(cached).parent_path().parent_path();
+                fs::u8path(cached).parent_path().parent_path();
             if (!parent.empty() && fs::is_directory(parent / probe_dir, ec))
             {
-                cached = parent.string();
+                cached = MikuPanSave::PathUtf8(parent);
                 if (cached.back() != '/')
                 {
                     cached += '/';
@@ -147,7 +148,7 @@ MIKUPAN_EXTERN_C const char *MikuPan_GetBaseDirectory(void)
 
 static std::filesystem::path MikuPan_GetApplicationBasePath()
 {
-    return std::filesystem::path(MikuPan_GetBaseDirectory());
+    return std::filesystem::u8path(MikuPan_GetBaseDirectory());
 }
 
 static std::filesystem::path MikuPan_GetDataRoot()
@@ -155,7 +156,7 @@ static std::filesystem::path MikuPan_GetDataRoot()
     const std::string folder = MikuPan_GetActiveDataFolder();
     if (!folder.empty())
     {
-        return std::filesystem::path(folder);
+        return std::filesystem::u8path(folder);
     }
 
     return MikuPan_GetApplicationBasePath();
@@ -223,7 +224,7 @@ static std::string MikuPan_NormalizeRelativePathString(
         relative_path /= part;
     }
 
-    return relative_path.generic_string();
+    return MikuPanSave::PathGenericUtf8(relative_path);
 }
 
 static std::string MikuPan_GetAndroidTreeChildUri(
@@ -273,8 +274,8 @@ static std::string MikuPan_GetPathInFolder(
 
     const std::filesystem::path root =
         folder.empty() ? MikuPan_GetApplicationBasePath()
-                       : std::filesystem::path(folder);
-    return (root / relative_path).generic_string();
+                       : std::filesystem::u8path(folder);
+    return MikuPanSave::PathGenericUtf8(root / relative_path);
 }
 
 static std::string MikuPan_GetDataFolderPathString(
@@ -424,7 +425,7 @@ static bool MikuPan_ReadSdlFileRange(const char *filename,
 
 static std::string MikuPan_ToLowerPathString(const std::filesystem::path& path)
 {
-    std::string value = path.lexically_normal().generic_string();
+    std::string value = MikuPanSave::PathGenericUtf8(path.lexically_normal());
     std::transform(value.begin(), value.end(), value.begin(),
                    [](unsigned char ch) {
                        return static_cast<char>(std::tolower(ch));
@@ -439,13 +440,14 @@ static bool MikuPan_PathHasContent(const std::string& path)
         return MikuPan_GetSdlFileSize(path.c_str()) > 0;
     }
 
+    const std::filesystem::path file = std::filesystem::u8path(path);
     std::error_code error;
-    if (!std::filesystem::is_regular_file(path, error) || error)
+    if (!std::filesystem::is_regular_file(file, error) || error)
     {
         return false;
     }
 
-    const uintmax_t file_size = std::filesystem::file_size(path, error);
+    const uintmax_t file_size = std::filesystem::file_size(file, error);
     return !error && file_size > 0;
 }
 
@@ -586,7 +588,7 @@ static std::string MikuPan_GetGameDataPathString(
         return folder_path;
     }
 
-    const std::string disc_name = relative_path.generic_string();
+    const std::string disc_name = MikuPanSave::PathGenericUtf8(relative_path);
     if (MikuPan_DiscImageHasFile(disc_name))
     {
         return kDiscPathPrefix + disc_name;
@@ -601,7 +603,7 @@ static std::string MikuPan_GetDataPathString(
     const std::filesystem::path& relative_path)
 {
     std::string undub_path =
-        MikuPan_Undub_GetDataPath(relative_path.generic_string());
+        MikuPan_Undub_GetDataPath(MikuPanSave::PathGenericUtf8(relative_path));
     if (!undub_path.empty())
     {
         return undub_path;
@@ -612,7 +614,8 @@ static std::string MikuPan_GetDataPathString(
 
 std::string MikuPan_GetGameDataPath(const char *relative_name)
 {
-    return MikuPan_GetGameDataPathString(relative_name);
+    return MikuPan_GetGameDataPathString(
+        std::filesystem::u8path(relative_name));
 }
 
 static bool MikuPan_IsExcludedRuntimeAsset(const std::filesystem::path& path)
@@ -809,7 +812,7 @@ static bool MikuPan_RequestMissingDataFolderDialog(
             return MikuPan_WaitForMissingDataFolderDialogOnMainThread();
         }
 
-        missing_data_path = path.lexically_normal().generic_string();
+        missing_data_path = MikuPanSave::PathGenericUtf8(path.lexically_normal());
         missing_data_dialog_requested = true;
         missing_data_dialog_selected = false;
     }
@@ -866,7 +869,7 @@ static bool MikuPan_RequestMissingDataFolderDialogAsync(
             return true;
         }
 
-        missing_data_path = path.lexically_normal().generic_string();
+        missing_data_path = MikuPanSave::PathGenericUtf8(path.lexically_normal());
         missing_data_dialog_requested = true;
         missing_data_dialog_selected = false;
     }
@@ -879,7 +882,7 @@ MIKUPAN_EXTERN_C void MikuPan_RequestDataFolderSelection(const char *missing_pat
     const char *path = (missing_path != nullptr && missing_path[0] != '\0')
                            ? missing_path
                            : "IMG_HD.BIN";
-    MikuPan_RequestMissingDataFolderDialogAsync(std::filesystem::path(path));
+    MikuPan_RequestMissingDataFolderDialogAsync(std::filesystem::u8path(path));
 }
 
 MikuPanHost::Region MikuPan_GetEngineRegion()
@@ -1353,7 +1356,7 @@ void MikuPan_LoadImgHdFile()
         return;
     }
 
-    auto data_path = std::filesystem::path(data_path_string);
+    auto data_path = std::filesystem::u8path(data_path_string);
     if (!std::filesystem::exists(data_path))
     {
         const auto old_root = MikuPan_GetDataRoot();
@@ -1375,7 +1378,7 @@ void MikuPan_LoadImgHdFile()
         }
     }
 
-    const auto path = data_path.generic_string();
+    const auto path = MikuPanSave::PathGenericUtf8(data_path);
     MikuPan_ReadFullFile(path.c_str(),
         static_cast<char *>(MikuPan_GetHostPointer(ImgHdAddress)));
 }
@@ -1395,7 +1398,8 @@ void MikuPan_ReadFullFile(const char *filename, char *buffer)
         return;
     }
 
-    std::filesystem::path path_filename(filename);
+    std::filesystem::path path_filename =
+        std::filesystem::u8path(filename);
 
     if (!std::filesystem::exists(path_filename))
     {
@@ -1466,7 +1470,7 @@ void MikuPan_ReadFileInArchive(int sector, int size, u_int *address)
         return;
     }
 
-    auto archive = std::filesystem::path(archive_string);
+    auto archive = std::filesystem::u8path(archive_string);
     if (!std::filesystem::exists(archive))
     {
         spdlog::critical("IMG_BD.BIN not found!");
@@ -1512,7 +1516,8 @@ void MikuPan_ReadFileInArchive(int sector, int size, u_int *address)
 
 u_int MikuPan_GetDataFileSize(const char *relative_name)
 {
-    const std::string path_string = MikuPan_GetDataPathString(relative_name);
+    const std::string path_string =
+        MikuPan_GetDataPathString(std::filesystem::u8path(relative_name));
 
     if (MikuPan_IsSdlAssetPathString(path_string))
     {
@@ -1520,7 +1525,7 @@ u_int MikuPan_GetDataFileSize(const char *relative_name)
     }
 
     std::error_code ec;
-    const auto size = std::filesystem::file_size(path_string, ec);
+    const auto size = std::filesystem::file_size(std::filesystem::u8path(path_string), ec);
     if (ec)
     {
         return 0;
@@ -1540,7 +1545,8 @@ bool MikuPan_ReadDataFileRange(const char *relative_name, int64_t offset,
 
 void *MikuPan_OpenDataFile(const char *relative_name)
 {
-    const std::string path_string = MikuPan_GetDataPathString(relative_name);
+    const std::string path_string =
+        MikuPan_GetDataPathString(std::filesystem::u8path(relative_name));
     return MikuPan_OpenStream(path_string.c_str());
 }
 
@@ -1636,7 +1642,7 @@ void MikuPan_BufferFile(int sector, int size, int64_t address)
         return;
     }
 
-    auto archive = std::filesystem::path(archive_string);
+    auto archive = std::filesystem::u8path(archive_string);
     if (!std::filesystem::exists(archive))
     {
         const auto old_root = MikuPan_GetDataRoot();
@@ -1681,7 +1687,7 @@ void MikuPan_BufferFile(int sector, int size, int64_t address)
 
 u_char MikuPan_ReadFile(const char *filename, void *buffer, int size)
 {
-    auto relative_path = std::filesystem::path(MikuPan_GetRelativePath(filename));
+    auto relative_path = std::filesystem::u8path(MikuPan_GetRelativePath(filename));
 
     if (!std::filesystem::exists(relative_path))
     {
@@ -1698,7 +1704,7 @@ u_char MikuPan_ReadFile(const char *filename, void *buffer, int size)
 u_char MikuPan_WriteFile(const char *filename, const void *buffer, int size)
 {
     if (size < 0 || (size && !buffer)) return 0;
-    const auto path = std::filesystem::path(MikuPan_GetRelativePath(filename));
+    const auto path = std::filesystem::u8path(MikuPan_GetRelativePath(filename));
     std::error_code error;
     if (!path.parent_path().empty())
     {
@@ -1706,7 +1712,7 @@ u_char MikuPan_WriteFile(const char *filename, const void *buffer, int size)
         if (error)
         {
             spdlog::error("Failed to create user data directory {}: {}",
-                          path.parent_path().generic_string(), error.message());
+                          MikuPanSave::PathGenericUtf8(path.parent_path()), error.message());
             return 0;
         }
     }
@@ -1725,7 +1731,7 @@ u_int MikuPan_GetFileSize(const char *filename)
         return MikuPan_GetSdlFileSize(asset_path.c_str());
     }
 
-    std::filesystem::path path(filename);
+    std::filesystem::path path = std::filesystem::u8path(filename);
     if (!std::filesystem::exists(path))
     {
         const auto old_root = MikuPan_GetDataRoot();
@@ -1798,13 +1804,15 @@ bool MikuPan_ResolveCdPath(const char* path, char* buffer, size_t buffer_size)
 
     /// The disc image and picked files live outside the data root that the
     /// lookups below are built on.
-    const std::string data_path = MikuPan_GetDataPathString(s);
+    const std::string data_path =
+        MikuPan_GetDataPathString(std::filesystem::u8path(s));
 
     if (!s.empty() && MikuPan_PathHasContent(data_path)) {
         s = data_path;
     } else if (!s.empty()) {
 #ifdef __ANDROID__
-        const std::filesystem::path relative_data_path(s);
+        const std::filesystem::path relative_data_path =
+            std::filesystem::u8path(s);
         const bool required_archive =
             MikuPan_IsRequiredArchiveDataFile(relative_data_path);
         if (MikuPan_IsAndroidTreeUriString(MikuPan_GetActiveDataFolder()))
@@ -1832,7 +1840,8 @@ bool MikuPan_ResolveCdPath(const char* path, char* buffer, size_t buffer_size)
         else
 #endif
         {
-        const std::filesystem::path relative_data_path(s);
+        const std::filesystem::path relative_data_path =
+            std::filesystem::u8path(s);
         std::filesystem::path resolved_path =
             MikuPan_GetDataRoot() / relative_data_path;
         if (!std::filesystem::exists(resolved_path)) {
@@ -1850,7 +1859,7 @@ bool MikuPan_ResolveCdPath(const char* path, char* buffer, size_t buffer_size)
                 return false;
             }
         }
-        s = resolved_path.generic_string();
+        s = MikuPanSave::PathGenericUtf8(resolved_path);
         }
     }
 
@@ -1900,14 +1909,14 @@ bool MikuPan_ResolveBasePath(const char* path, char* buffer, size_t buffer_size)
         return true;
     }
 
-    std::filesystem::path resolved_path(path);
+    std::filesystem::path resolved_path = std::filesystem::u8path(path);
     if (resolved_path.is_relative())
     {
         const char *base = SDL_GetBasePath();
         if (base != nullptr && std::strncmp(base, "assets://", 9) == 0)
         {
             std::string relative =
-                resolved_path.lexically_normal().generic_string();
+                MikuPanSave::PathGenericUtf8(resolved_path.lexically_normal());
             while (relative.rfind("./", 0) == 0)
             {
                 relative.erase(0, 2);
@@ -1935,7 +1944,7 @@ bool MikuPan_ResolveBasePath(const char* path, char* buffer, size_t buffer_size)
     }
 
     const std::string resolved =
-        resolved_path.lexically_normal().generic_string();
+        MikuPanSave::PathGenericUtf8(resolved_path.lexically_normal());
     if (resolved.length() + 1 > buffer_size)
     {
         spdlog::error(
@@ -1950,7 +1959,7 @@ bool MikuPan_ResolveBasePath(const char* path, char* buffer, size_t buffer_size)
 
 u_char MikuPan_FolderExists(const char *folder)
 {
-    auto relative_path = std::filesystem::path(MikuPan_GetRelativePath(folder));
+    auto relative_path = std::filesystem::u8path(MikuPan_GetRelativePath(folder));
 
     if (!std::filesystem::is_directory(relative_path))
     {
@@ -1962,7 +1971,7 @@ u_char MikuPan_FolderExists(const char *folder)
 
 u_char MikuPan_CreateFolder(const char *folder)
 {
-    const auto path = std::filesystem::path(MikuPan_GetRelativePath(folder));
+    const auto path = std::filesystem::u8path(MikuPan_GetRelativePath(folder));
     std::error_code error;
     std::filesystem::create_directories(path, error);
     return !error && std::filesystem::is_directory(path, error);
@@ -1978,7 +1987,7 @@ int MikuPan_GetListFiles(const char *folder, MikuPan_McTblGetDir *table, int max
         regex_folder = regex_folder.substr(0, wildcard);
     }
 
-    auto relative_path = std::filesystem::path(MikuPan_GetRelativePath(regex_folder.c_str()));
+    auto relative_path = std::filesystem::u8path(MikuPan_GetRelativePath(regex_folder.c_str()));
 
     if (!std::filesystem::is_directory(relative_path))
     {
@@ -1996,7 +2005,7 @@ int MikuPan_GetListFiles(const char *folder, MikuPan_McTblGetDir *table, int max
         if (i >= max_entries)
             break;
         table[i].FileSizeByte = entry.file_size();
-        strncpy(reinterpret_cast<char *>(table[i].EntryName), entry.path().filename().generic_string().c_str(), sizeof(table[i].EntryName));
+        strncpy(reinterpret_cast<char *>(table[i].EntryName), MikuPanSave::PathGenericUtf8(entry.path().filename()).c_str(), sizeof(table[i].EntryName));
 
         ++i;
     }
@@ -2012,7 +2021,8 @@ std::string MikuPan_GetRelativePath(const char *path)
         return resolved_path;
     }
 
-    return std::filesystem::path(path).relative_path().generic_string();
+    return MikuPanSave::PathGenericUtf8(
+        std::filesystem::u8path(path).relative_path());
 }
 
 MIKUPAN_NAMESPACE_END

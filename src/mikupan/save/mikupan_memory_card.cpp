@@ -1,9 +1,10 @@
 #include "mikupan/mikupan_region.h"
 #include "mikupan_memory_card.h"
+#include <SDL3/SDL_time.h>
+#include <SDL3/SDL_timer.h>
 #include <algorithm>
 #include <array>
 #include <cstring>
-#include <ctime>
 #include <set>
 #include <stdexcept>
 
@@ -83,26 +84,21 @@ std::array<uint8_t, 3> Ecc(const uint8_t* data)
 }
 void Timestamp(uint8_t* p)
 {
-    const std::time_t now = std::time(nullptr) + 9 * 3600;
-    std::tm t {};
-#ifdef _WIN32
-    if (gmtime_s(&t, &now) != 0)
+    // The card keeps Japanese time, UTC+9, wherever the console is.
+    SDL_Time now;
+    SDL_DateTime t;
+    if (!SDL_GetCurrentTime(&now)
+        || !SDL_TimeToDateTime(now + SDL_SECONDS_TO_NS(9 * 3600), &t, false))
     {
         return;
     }
-#else
-    if (!gmtime_r(&now, &t))
-    {
-        return;
-    }
-#endif
     p[0] = 0;
-    p[1] = uint8_t(t.tm_sec);
-    p[2] = uint8_t(t.tm_min);
-    p[3] = uint8_t(t.tm_hour);
-    p[4] = uint8_t(t.tm_mday);
-    p[5] = uint8_t(t.tm_mon + 1);
-    Put(p + 6, unsigned(t.tm_year + 1900), 2);
+    p[1] = uint8_t(t.second);
+    p[2] = uint8_t(t.minute);
+    p[3] = uint8_t(t.hour);
+    p[4] = uint8_t(t.day);
+    p[5] = uint8_t(t.month);
+    Put(p + 6, unsigned(t.year), 2);
 }
 Record MakeRecord(const std::string& name, bool directory, uint32_t cluster,
                   uint32_t length)

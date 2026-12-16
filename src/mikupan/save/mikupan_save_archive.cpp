@@ -1,9 +1,9 @@
 #include "mikupan/mikupan_region.h"
 #include "mikupan_save_archive.h"
+#include <SDL3/SDL_time.h>
 #include <algorithm>
 #include <array>
 #include <cstring>
-#include <ctime>
 #include <stdexcept>
 #include <zlib.h>
 
@@ -301,22 +301,19 @@ Bytes Entry(const std::string &name, uint32_t length, bool directory)
     Bytes entry(512, 0);
     Put(entry, 0, directory ? 0x8427 : 0x8497);
     Put(entry, 4, length);
-    const auto now = std::time(nullptr);
-    std::tm date{};
-#ifdef _WIN32
-    Need(localtime_s(&date, &now) == 0, "Cannot timestamp save archive.");
-#else
-    Need(localtime_r(&now, &date) != nullptr, "Cannot timestamp save archive.");
-#endif
+    SDL_Time now;
+    SDL_DateTime date;
+    Need(SDL_GetCurrentTime(&now) && SDL_TimeToDateTime(now, &date, true),
+         "Cannot timestamp save archive.");
     for (size_t at : {size_t(8), size_t(24)})
     {
-        entry[at + 1] = uint8_t(date.tm_sec);
-        entry[at + 2] = uint8_t(date.tm_min);
-        entry[at + 3] = uint8_t(date.tm_hour);
-        entry[at + 4] = uint8_t(date.tm_mday);
-        entry[at + 5] = uint8_t(date.tm_mon + 1);
-        entry[at + 6] = uint8_t((date.tm_year + 1900) & 255);
-        entry[at + 7] = uint8_t((date.tm_year + 1900) >> 8);
+        entry[at + 1] = uint8_t(date.second);
+        entry[at + 2] = uint8_t(date.minute);
+        entry[at + 3] = uint8_t(date.hour);
+        entry[at + 4] = uint8_t(date.day);
+        entry[at + 5] = uint8_t(date.month);
+        entry[at + 6] = uint8_t(date.year & 255);
+        entry[at + 7] = uint8_t(date.year >> 8);
     }
     if (name == "." || name == "..")
         std::copy(name.begin(), name.end(), entry.begin() + 64);

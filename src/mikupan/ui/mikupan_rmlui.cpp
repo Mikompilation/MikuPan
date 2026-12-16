@@ -28,6 +28,7 @@
 
 #include "SDL3/SDL.h"
 #include "RmlUi/Core.h"
+#include "RmlUi/Core/FileInterface.h"
 #include "RmlUi/Core/Input.h"
 #include "RmlUi/Core/SystemInterface.h"
 #include "RmlUi/Core/Types.h"
@@ -38,6 +39,7 @@
 #include <climits>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -1246,6 +1248,45 @@ private:
 };
 
 
+/// RmlUi's own file interface calls fopen(), which on Windows cannot open the
+/// documents when the game sits in a folder with an accent in its name. SDL
+/// takes the path as UTF-8 on every platform.
+class MikuPanRmlFileInterface final : public Rml::FileInterface
+{
+public:
+    Rml::FileHandle Open(const Rml::String& path) override
+    {
+        return reinterpret_cast<Rml::FileHandle>(
+            SDL_IOFromFile(path.c_str(), "rb"));
+    }
+
+    void Close(Rml::FileHandle file) override
+    {
+        SDL_CloseIO(reinterpret_cast<SDL_IOStream*>(file));
+    }
+
+    size_t Read(void* buffer, size_t size, Rml::FileHandle file) override
+    {
+        return SDL_ReadIO(reinterpret_cast<SDL_IOStream*>(file), buffer, size);
+    }
+
+    bool Seek(Rml::FileHandle file, long offset, int origin) override
+    {
+        const SDL_IOWhence whence = origin == SEEK_CUR   ? SDL_IO_SEEK_CUR
+                                    : origin == SEEK_END ? SDL_IO_SEEK_END
+                                                         : SDL_IO_SEEK_SET;
+        return SDL_SeekIO(reinterpret_cast<SDL_IOStream*>(file), offset,
+                          whence) >= 0;
+    }
+
+    size_t Tell(Rml::FileHandle file) override
+    {
+        const Sint64 position =
+            SDL_TellIO(reinterpret_cast<SDL_IOStream*>(file));
+        return position < 0 ? 0 : static_cast<size_t>(position);
+    }
+};
+
 enum MikuPanRmlPadAction
 {
     MIKUPAN_RML_PAD_UP = 0,
@@ -1284,6 +1325,7 @@ struct MikuPanRmlState
 {
     SDL_Window* window = nullptr;
     std::unique_ptr<MikuPanRmlSystemInterface> system_interface;
+    std::unique_ptr<MikuPanRmlFileInterface> file_interface;
     std::unique_ptr<MikuPanRmlRenderInterface> render_interface;
     Rml::Context* context = nullptr;
     std::array<std::vector<Rml::byte>, kRmlFontFaceCount> font_data;
@@ -2032,8 +2074,10 @@ void MikuPan_RmlUiInit(SDL_Window* window)
 
     g_rml.window = window;
     g_rml.system_interface = std::make_unique<MikuPanRmlSystemInterface>(window);
+    g_rml.file_interface = std::make_unique<MikuPanRmlFileInterface>();
     g_rml.render_interface = std::make_unique<MikuPanRmlRenderInterface>();
     Rml::SetSystemInterface(g_rml.system_interface.get());
+    Rml::SetFileInterface(g_rml.file_interface.get());
     Rml::SetRenderInterface(g_rml.render_interface.get());
 
     if (!Rml::Initialise())

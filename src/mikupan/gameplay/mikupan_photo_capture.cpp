@@ -15,10 +15,10 @@
 #include "mikupan/mikupan_utils.h"
 #include "mikupan/rendering/mikupan_renderer.h"
 
+#include <SDL3/SDL_time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 
 MIKUPAN_NAMESPACE_BEGIN
@@ -364,18 +364,15 @@ void MikuPan_ExportAlbumPhotoPng(int slot_no)
     }
 
     char filename[128];
-    time_t t = time(NULL);
-    struct tm lt;
-#if defined(_WIN32)
-    localtime_s(&lt, &t);
-#else
-    localtime_r(&t, &lt);
-#endif
+    SDL_Time now = 0;
+    SDL_DateTime lt = {};
+    SDL_GetCurrentTime(&now);
+    SDL_TimeToDateTime(now, &lt, true);
     snprintf(filename, sizeof(filename),
              "mikupan_album_photo_%02d_%04d%02d%02d_%02d%02d%02d.png",
              slot_no,
-             lt.tm_year + 1900, lt.tm_mon + 1, lt.tm_mday,
-             lt.tm_hour, lt.tm_min, lt.tm_sec);
+             lt.year, lt.month, lt.day,
+             lt.hour, lt.minute, lt.second);
 
     char path[1024];
     if (!MikuPan_ResolveUserPath(filename, path, sizeof(path)))
