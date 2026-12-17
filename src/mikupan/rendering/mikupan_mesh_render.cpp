@@ -49,7 +49,6 @@ static MikuPan_MeshBuffers0x2  g_mesh_buffers_0x2  = {0};
 
 static unsigned int        g_skin_palette_buffer = 0;
 static unsigned long long  g_skin_palette_uploaded_hash = 0;
-static int                 g_skin_palette_valid = 0;
 
 static void MikuPan_BindSkinPalette(void)
 {
@@ -62,19 +61,19 @@ static void MikuPan_BindSkinPalette(void)
 
     if (g_skin_palette_buffer == 0)
     {
-        g_skin_palette_buffer = MikuPan_GPUCreateBuffer(
-            (unsigned int)(256 * 64), MIKUPAN_GPU_BUFFER_STORAGE);
+        g_skin_palette_buffer =
+            MikuPan_GPUCreateStreamBuffer(MIKUPAN_GPU_BUFFER_STORAGE);
     }
 
     unsigned long long h = MikuPan_SkinPaletteHash();
-    if (!g_skin_palette_valid || g_skin_palette_uploaded_hash != h)
+    if (g_skin_palette_uploaded_hash != h
+        || !MikuPan_GPUIsBufferDrawable(g_skin_palette_buffer))
     {
         long long size = (long long)bones * 64;
         int old_context = MikuPan_PerfSetUploadContext(MIKUPAN_PERF_UPLOAD_SKIN_PALETTE);
         MikuPan_GPUUploadBuffer(g_skin_palette_buffer, (unsigned int)size, pal);
         MikuPan_PerfSetUploadContext(old_context);
         g_skin_palette_uploaded_hash = h;
-        g_skin_palette_valid = 1;
     }
 
     MikuPan_GPUSetVertexStorageBuffer(g_skin_palette_buffer);
@@ -687,6 +686,15 @@ void MikuPan_RenderShadowSilhouette0x80(unsigned int *pVUVN,
     {
         MikuPan_StreamUploadFull(GL_ARRAY_BUFFER, pipeline->buffers[0].id,
             (GLsizeiptr) ((long long) vnum * pos_stride), pVUVNData->avt2);
+        /* Never sampled by the silhouette shader, but a draw needs every stream
+         * of its vertex format bound, so the contents do not matter. */
+        for (int i = 1; i < 3; i++)
+        {
+            MikuPan_StreamUploadFull(GL_ARRAY_BUFFER, pipeline->buffers[i].id,
+                (GLsizeiptr) ((long long) vnum *
+                              pipeline->buffers[i].attributes[0].stride),
+                g_zero_floats);
+        }
         MikuPan_StreamUploadFull(GL_ELEMENT_ARRAY_BUFFER, pipeline->ibo,
             (GLsizeiptr) ((long long) index_write_offset * (int) sizeof(unsigned int)),
             g_mesh_buffers_0x82.indices);

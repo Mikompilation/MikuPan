@@ -33,6 +33,14 @@ typedef struct
     unsigned int size;
     MikuPan_GPUBufferKind kind;
     void* cpu_data;
+    /* Streamed buffers own no GPU buffer. Each upload points them at a range of
+     * a shared arena chunk (below) that stays valid until the frame ends. */
+    int streamed;
+    SDL_GPUBuffer* stream_buffer;
+    unsigned int stream_offset;
+    Uint64 stream_frame;
+    /* The last upload failed, so the contents must not be drawn. */
+    int upload_failed;
 } GPUBufferEntry;
 
 typedef struct
@@ -223,6 +231,227 @@ static void TrimUploadTransferPool(void)
             SDL_ReleaseGPUTransferBuffer(g_device, e->buffer);
             *e = g_xfer_pool[g_xfer_pool_count - 1];
             g_xfer_pool_count--;
+            i--;
+        }
+    }
+}
+
+/// Per-frame arena for geometry that is rebuilt on every draw.
+///
+/// Uploading into one shared buffer with cycle=true makes SDL keep a full-size
+/// copy of that buffer for every upload still in flight, and a copy pass cannot
+/// run inside a render pass, so each quad also cost a store and reload of the
+/// scene targets. Instead, every upload gets its own range of a chunk, and the
+/// chunks are filled by one command buffer submitted ahead of the draws.
+#define MIKUPAN_STREAM_CHUNK_MAX 1024
+#define MIKUPAN_STREAM_VERTEX_CHUNK_SIZE (1024u * 1024u)
+#define MIKUPAN_STREAM_INDEX_CHUNK_SIZE (256u * 1024u)
+/* Storage buffers are bound without an offset, so each upload gets a chunk to
+ * itself, sized for a 256-bone palette. */
+#define MIKUPAN_STREAM_STORAGE_CHUNK_SIZE (16u * 1024u)
+#define MIKUPAN_STREAM_ALIGNMENT 16u
+
+typedef struct
+{
+    SDL_GPUBuffer* buffer;
+    SDL_GPUTransferBuffer* transfer;
+    Uint8* mapped; /* non-NULL while draws recorded so far still need a flush */
+    unsigned int capacity;
+    unsigned int used;
+    MikuPan_GPUBufferKind kind;
+    Uint64 last_frame;
+} GPUStreamChunk;
+
+static GPUStreamChunk g_stream_chunks[MIKUPAN_STREAM_CHUNK_MAX];
+static int g_stream_chunk_count = 0;
+
+static void ReleaseStreamChunk(GPUStreamChunk* chunk)
+{
+    if (chunk->mapped != NULL)
+    {
+        SDL_UnmapGPUTransferBuffer(g_device, chunk->transfer);
+    }
+    if (chunk->transfer != NULL)
+    {
+        SDL_ReleaseGPUTransferBuffer(g_device, chunk->transfer);
+    }
+    if (chunk->buffer != NULL)
+    {
+        SDL_ReleaseGPUBuffer(g_device, chunk->buffer);
+    }
+    *chunk = GPUStreamChunk{};
+}
+
+static GPUStreamChunk* CreateStreamChunk(MikuPan_GPUBufferKind kind,
+                                         unsigned int size)
+{
+    if (g_stream_chunk_count >= MIKUPAN_STREAM_CHUNK_MAX)
+    {
+        SDL_SetError("stream chunk limit reached");
+        return NULL;
+    }
+
+    unsigned int chunk_size = MIKUPAN_STREAM_VERTEX_CHUNK_SIZE;
+    SDL_GPUBufferUsageFlags usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+    if (kind == MIKUPAN_GPU_BUFFER_INDEX)
+    {
+        chunk_size = MIKUPAN_STREAM_INDEX_CHUNK_SIZE;
+        usage = SDL_GPU_BUFFERUSAGE_INDEX;
+    }
+    else if (kind == MIKUPAN_GPU_BUFFER_STORAGE)
+    {
+        chunk_size = MIKUPAN_STREAM_STORAGE_CHUNK_SIZE;
+        usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+    }
+
+    GPUStreamChunk chunk = {};
+    chunk.kind = kind;
+    chunk.capacity = (size + chunk_size - 1) / chunk_size * chunk_size;
+
+    SDL_GPUBufferCreateInfo buffer_info = {};
+    buffer_info.usage = usage;
+    buffer_info.size = chunk.capacity;
+    chunk.buffer = SDL_CreateGPUBuffer(g_device, &buffer_info);
+
+    SDL_GPUTransferBufferCreateInfo transfer_info = {};
+    transfer_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    transfer_info.size = chunk.capacity;
+    chunk.transfer = SDL_CreateGPUTransferBuffer(g_device, &transfer_info);
+
+    if (chunk.buffer == NULL || chunk.transfer == NULL)
+    {
+        ReleaseStreamChunk(&chunk);
+        return NULL;
+    }
+
+    g_stream_chunks[g_stream_chunk_count] = chunk;
+    return &g_stream_chunks[g_stream_chunk_count++];
+}
+
+/// Copy `data` into this frame's arena. Returns 0, leaving the outputs alone,
+/// when no memory could be had.
+static int StreamData(MikuPan_GPUBufferKind kind, const void* data,
+                      unsigned int size, SDL_GPUBuffer** out_buffer,
+                      unsigned int* out_offset)
+{
+    GPUStreamChunk* chunk = NULL;
+
+    for (int i = 0; kind != MIKUPAN_GPU_BUFFER_STORAGE
+                    && i < g_stream_chunk_count && chunk == NULL; i++)
+    {
+        GPUStreamChunk* c = &g_stream_chunks[i];
+        if (c->kind == kind && c->mapped != NULL && c->capacity - c->used >= size)
+        {
+            chunk = c;
+        }
+    }
+
+    if (chunk == NULL)
+    {
+        /* Smallest chunk that fits and that the GPU has finished reading. */
+        for (int i = 0; i < g_stream_chunk_count; i++)
+        {
+            GPUStreamChunk* c = &g_stream_chunks[i];
+            if (c->kind == kind && c->mapped == NULL && c->capacity >= size
+                && (g_gpu_frame - c->last_frame) >= MIKUPAN_XFER_FRAMES_IN_FLIGHT
+                && (chunk == NULL || c->capacity < chunk->capacity))
+            {
+                chunk = c;
+            }
+        }
+
+        if (chunk == NULL)
+        {
+            chunk = CreateStreamChunk(kind, size);
+        }
+        if (chunk == NULL)
+        {
+            return 0;
+        }
+
+        chunk->mapped = (Uint8*) SDL_MapGPUTransferBuffer(g_device,
+                                                          chunk->transfer, true);
+        chunk->used = 0;
+        if (chunk->mapped == NULL)
+        {
+            return 0;
+        }
+    }
+
+    memcpy(chunk->mapped + chunk->used, data, size);
+    *out_buffer = chunk->buffer;
+    *out_offset = chunk->used;
+    chunk->last_frame = g_gpu_frame;
+    chunk->used += (size + MIKUPAN_STREAM_ALIGNMENT - 1)
+                   & ~(MIKUPAN_STREAM_ALIGNMENT - 1);
+    if (chunk->used > chunk->capacity)
+    {
+        chunk->used = chunk->capacity;
+    }
+    return 1;
+}
+
+/// Submit the arena data written since the last flush. Must run before the
+/// command buffer holding the draws that read it is submitted.
+static void FlushStreamData(void)
+{
+    SDL_GPUCommandBuffer* cmd = NULL;
+    SDL_GPUCopyPass* copy = NULL;
+
+    for (int i = 0; i < g_stream_chunk_count; i++)
+    {
+        GPUStreamChunk* chunk = &g_stream_chunks[i];
+        if (chunk->mapped == NULL)
+        {
+            continue;
+        }
+
+        SDL_UnmapGPUTransferBuffer(g_device, chunk->transfer);
+        chunk->mapped = NULL;
+
+        if (cmd == NULL)
+        {
+            cmd = SDL_AcquireGPUCommandBuffer(g_device);
+            if (cmd == NULL)
+            {
+                info_log("Stream upload command buffer failed: %s",
+                         SDL_GetError());
+                continue;
+            }
+            copy = SDL_BeginGPUCopyPass(cmd);
+        }
+
+        SDL_GPUTransferBufferLocation src = {};
+        src.transfer_buffer = chunk->transfer;
+        SDL_GPUBufferRegion dst = {};
+        dst.buffer = chunk->buffer;
+        dst.size = chunk->used;
+        /* Never cycle here: recorded draws are already bound to this buffer. */
+        SDL_UploadToGPUBuffer(copy, &src, &dst, false);
+    }
+
+    if (cmd != NULL)
+    {
+        SDL_EndGPUCopyPass(copy);
+        if (!SDL_SubmitGPUCommandBuffer(cmd))
+        {
+            info_log("Stream upload submit failed: %s", SDL_GetError());
+        }
+    }
+}
+
+/// Free chunks that only a past heavy scene needed.
+static void TrimStreamChunks(void)
+{
+    for (int i = 0; i < g_stream_chunk_count; i++)
+    {
+        GPUStreamChunk* chunk = &g_stream_chunks[i];
+        if (chunk->mapped == NULL
+            && (g_gpu_frame - chunk->last_frame) >= MIKUPAN_XFER_TRIM_FRAMES)
+        {
+            ReleaseStreamChunk(chunk);
+            g_stream_chunks[i] = g_stream_chunks[g_stream_chunk_count - 1];
+            g_stream_chunks[--g_stream_chunk_count] = GPUStreamChunk{};
             i--;
         }
     }
@@ -433,12 +662,13 @@ static SDL_GPUGraphicsPipeline* g_last_bound_pipeline = NULL;
 /// NULL when the current draw is not skinned; the render path sets it before a
 /// skinned draw and clears it afterwards.
 static SDL_GPUBuffer* g_vertex_storage_buffer = NULL;
+static int g_vertex_storage_missing = 0; /* requested, but nothing to bind */
 
 /// Per-draw binding cache. SDL_GPU vertex-buffer and fragment-sampler bindings
 /// persist across draws within a pass, so re-issuing identical bindings every
 /// draw is pure overhead. Track the last bound set and skip the call when it is
 /// unchanged. Both are invalidated at pass begin (a new pass clears bindings).
-static SDL_GPUBuffer* g_last_vertex_buffers[4] = {};
+static SDL_GPUBufferBinding g_last_vertex_buffers[4] = {};
 static unsigned int g_last_vertex_buffer_count = 0;
 static int g_vertex_binding_valid = 0;
 
@@ -448,7 +678,7 @@ static SDL_GPUTexture* g_last_sampler_textures[2] = {};
 static SDL_GPUSampler* g_last_sampler_samplers[2] = {};
 static int g_sampler_binding_valid = 0;
 static int g_sampler_nearest_override = 0;
-static SDL_GPUBuffer* g_last_index_buffer = NULL;
+static SDL_GPUBufferBinding g_last_index_buffer = {};
 static SDL_GPUIndexElementSize g_last_index_size =
     SDL_GPU_INDEXELEMENTSIZE_32BIT;
 static int g_index_binding_valid = 0;
@@ -484,11 +714,17 @@ static int CurrentTargetDrawable(void)
            && g_target_height > 0;
 }
 
+static int BufferSlotInUse(unsigned int id)
+{
+    return g_buffers[id].buffer != NULL || g_buffers[id].cpu_data != NULL
+           || g_buffers[id].streamed;
+}
+
 static unsigned int AllocBufferId(void)
 {
     for (unsigned int i = g_next_buffer_id; i < MIKUPAN_GPU_MAX_BUFFERS; i++)
     {
-        if (g_buffers[i].buffer == NULL && g_buffers[i].cpu_data == NULL)
+        if (!BufferSlotInUse(i))
         {
             g_next_buffer_id = i + 1;
             return i;
@@ -496,7 +732,7 @@ static unsigned int AllocBufferId(void)
     }
     for (unsigned int i = 1; i < g_next_buffer_id; i++)
     {
-        if (g_buffers[i].buffer == NULL && g_buffers[i].cpu_data == NULL)
+        if (!BufferSlotInUse(i))
         {
             g_next_buffer_id = i + 1;
             return i;
@@ -874,6 +1110,13 @@ void MikuPan_GPUShutdown(void)
         }
 
         g_xfer_pool_count = 0;
+
+        for (int i = 0; i < g_stream_chunk_count; i++)
+        {
+            ReleaseStreamChunk(&g_stream_chunks[i]);
+        }
+
+        g_stream_chunk_count = 0;
         ReleaseReadbackTransfer();
         SDL_ReleaseWindowFromGPUDevice(g_device, g_window);
         SDL_DestroyGPUDevice(g_device);
@@ -1034,6 +1277,7 @@ void MikuPan_GPUBeginFrame(void)
     g_target_initialized = 0;
     g_gpu_frame++;
     TrimUploadTransferPool();
+    TrimStreamChunks();
 }
 
 void MikuPan_GPUFlushRenderPass(void)
@@ -1055,6 +1299,7 @@ void MikuPan_GPUEndFrame(void)
 {
     MikuPan_GPUFlushRenderPass();
     FlushDepthQueryQueuedRequests();
+    FlushStreamData();
 
     if (g_cmd != NULL)
     {
@@ -1146,7 +1391,7 @@ static GPUBufferEntry* BufferEntry(unsigned int id)
         return NULL;
     }
 
-    if (g_buffers[id].buffer == NULL && g_buffers[id].cpu_data == NULL)
+    if (!BufferSlotInUse(id))
     {
         return NULL;
     }
@@ -1908,6 +2153,18 @@ unsigned int MikuPan_GPUCreateBuffer(unsigned int size,
     return id;
 }
 
+unsigned int MikuPan_GPUCreateStreamBuffer(MikuPan_GPUBufferKind kind)
+{
+    unsigned int id = AllocBufferId();
+    if (id == 0)
+    {
+        return 0;
+    }
+    g_buffers[id].streamed = 1;
+    g_buffers[id].kind = kind;
+    return id;
+}
+
 unsigned int MikuPan_GPUCreateUniformCPUBuffer(unsigned int size)
 {
     unsigned int id = AllocBufferId();
@@ -1940,7 +2197,7 @@ unsigned int MikuPan_GPUGetLiveBufferCount(void)
     unsigned int count = 0;
     for (unsigned int i = 1; i < MIKUPAN_GPU_MAX_BUFFERS; i++)
     {
-        if (g_buffers[i].buffer != NULL || g_buffers[i].cpu_data != NULL)
+        if (BufferSlotInUse(i))
         {
             count++;
         }
@@ -1962,19 +2219,49 @@ void MikuPan_GPUUploadBuffer(unsigned int id, unsigned int size,
                              const void* data)
 {
     GPUBufferEntry* entry = BufferEntry(id);
-    if (entry == NULL || entry->buffer == NULL || data == NULL || size == 0)
+    if (entry == NULL || data == NULL || size == 0)
     {
         return;
     }
 
+    if (entry->streamed)
+    {
+        MikuPan_PerfRecordGpuUpload(id, size, 0, 0);
+        entry->upload_failed = !StreamData(entry->kind, data, size,
+                                           &entry->stream_buffer,
+                                           &entry->stream_offset);
+        if (entry->upload_failed)
+        {
+            info_log("Streaming %u bytes failed: %s", size, SDL_GetError());
+        }
+        entry->stream_frame = g_gpu_frame;
+        return;
+    }
+
+    if (entry->buffer == NULL)
+    {
+        return;
+    }
+
+    /* Cleared once the new contents are on their way. Until then nothing may
+     * draw from this buffer: the old contents belong to a different mesh. */
+    entry->upload_failed = 1;
+
     int grew = 0;
     if (size > entry->size)
     {
-        SDL_ReleaseGPUBuffer(g_device, entry->buffer);
         SDL_GPUBufferCreateInfo info = {};
         info.usage = BufferUsageFromKind(entry->kind);
         info.size = size;
-        entry->buffer = SDL_CreateGPUBuffer(g_device, &info);
+        SDL_GPUBuffer* grown = SDL_CreateGPUBuffer(g_device, &info);
+        if (grown == NULL)
+        {
+            info_log("Growing a buffer to %u bytes failed: %s", size,
+                     SDL_GetError());
+            return;
+        }
+        SDL_ReleaseGPUBuffer(g_device, entry->buffer);
+        entry->buffer = grown;
         entry->size = size;
         grew = 1;
     }
@@ -1991,11 +2278,13 @@ void MikuPan_GPUUploadBuffer(unsigned int id, unsigned int size,
     }
 
     void* mapped = SDL_MapGPUTransferBuffer(g_device, transfer, true);
-    if (mapped != NULL)
+    if (mapped == NULL)
     {
-        memcpy(mapped, data, size);
-        SDL_UnmapGPUTransferBuffer(g_device, transfer);
+        info_log("Mapping a %u byte upload failed: %s", size, SDL_GetError());
+        return;
     }
+    memcpy(mapped, data, size);
+    SDL_UnmapGPUTransferBuffer(g_device, transfer);
 
     SDL_GPUTransferBufferLocation src = {};
     src.transfer_buffer = transfer;
@@ -2008,6 +2297,7 @@ void MikuPan_GPUUploadBuffer(unsigned int id, unsigned int size,
     SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(g_cmd);
     SDL_UploadToGPUBuffer(copy, &src, &dst, true);
     SDL_EndGPUCopyPass(copy);
+    entry->upload_failed = 0;
 }
 
 void MikuPan_GPUUpdateUniformCPUBuffer(unsigned int id, unsigned int size,
@@ -2035,15 +2325,43 @@ void MikuPan_GPUUpdateUniformCPUBuffer(unsigned int id, unsigned int size,
     }
 }
 
+/// Where draws should read a buffer's contents from, or 0 if it has none to
+/// draw this frame.
+static int ResolveBufferBinding(const GPUBufferEntry* entry,
+                                SDL_GPUBufferBinding* out)
+{
+    if (entry == NULL || entry->upload_failed)
+    {
+        return 0;
+    }
+    if (entry->streamed)
+    {
+        if (entry->stream_buffer == NULL || entry->stream_frame != g_gpu_frame)
+        {
+            return 0;
+        }
+        out->buffer = entry->stream_buffer;
+        out->offset = entry->stream_offset;
+        return 1;
+    }
+    out->buffer = entry->buffer;
+    out->offset = 0;
+    return entry->buffer != NULL;
+}
+
+int MikuPan_GPUIsBufferDrawable(unsigned int id)
+{
+    SDL_GPUBufferBinding binding = {};
+    return ResolveBufferBinding(BufferEntry(id), &binding);
+}
+
 void MikuPan_GPUSetVertexStorageBuffer(unsigned int buffer_id)
 {
-    if (buffer_id == 0)
-    {
-        g_vertex_storage_buffer = NULL;
-        return;
-    }
-    GPUBufferEntry* entry = BufferEntry(buffer_id);
-    g_vertex_storage_buffer = (entry != NULL) ? entry->buffer : NULL;
+    SDL_GPUBufferBinding binding = {};
+    g_vertex_storage_missing =
+        buffer_id != 0
+        && !ResolveBufferBinding(BufferEntry(buffer_id), &binding);
+    g_vertex_storage_buffer = binding.buffer;
 }
 
 static SDL_GPUSampler* CreateSampler(int repeat, int mipmaps, int nearest)
@@ -2182,15 +2500,20 @@ void MikuPan_GPUUploadTextureRGBA8(unsigned int id, int width, int height,
     SDL_GPUTransferBuffer* transfer = AcquireUploadTransfer(upload_size);
     if (transfer == NULL)
     {
+        info_log("Texture upload of %u bytes failed: %s", upload_size,
+                 SDL_GetError());
         return;
     }
 
     void* mapped = SDL_MapGPUTransferBuffer(g_device, transfer, true);
-    if (mapped != NULL)
+    if (mapped == NULL)
     {
-        memcpy(mapped, pixels, upload_size);
-        SDL_UnmapGPUTransferBuffer(g_device, transfer);
+        info_log("Mapping a %u byte texture upload failed: %s", upload_size,
+                 SDL_GetError());
+        return;
     }
+    memcpy(mapped, pixels, upload_size);
+    SDL_UnmapGPUTransferBuffer(g_device, transfer);
 
     SDL_GPUTextureTransferInfo src = {};
     src.transfer_buffer = transfer;
@@ -2245,6 +2568,7 @@ int MikuPan_GPUReadTextureRGBA8(unsigned int texture_id, int width, int height,
     SDL_DownloadFromGPUTexture(copy, &src, &dst);
     SDL_EndGPUCopyPass(copy);
 
+    FlushStreamData();
     SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(g_cmd);
     g_cmd = SDL_AcquireGPUCommandBuffer(g_device);
     SDL_WaitForGPUFences(g_device, true, &fence, 1);
@@ -2348,6 +2672,7 @@ static int MikuPan_GPUReadTextureRGBA8Region(unsigned int texture_id, int x,
     SDL_DownloadFromGPUTexture(copy, &src, &dst);
     SDL_EndGPUCopyPass(copy);
 
+    FlushStreamData();
     SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(g_cmd);
     g_cmd = SDL_AcquireGPUCommandBuffer(g_device);
     SDL_WaitForGPUFences(g_device, true, &fence, 1);
@@ -3892,18 +4217,38 @@ void MikuPan_GPUSetSamplerNearestOverride(int enabled)
     }
 }
 
-static void BindDrawState(unsigned int primitive)
+/// Returns 0 when the draw must be skipped. Drawing anyway would use whatever
+/// the previous draw left bound.
+static int BindDrawState(unsigned int primitive)
 {
+    if (g_vertex_storage_missing)
+    {
+        return 0;
+    }
+
+    GPUVaoEntry* vao = &g_vaos[g_bound_vao];
+    SDL_GPUBufferBinding bindings[4] = {};
+    unsigned int binding_count = 0;
+
+    for (unsigned int i = 0; i < vao->num_buffers && i < 4; i++)
+    {
+        if (!ResolveBufferBinding(BufferEntry(vao->buffers[i]), &bindings[i]))
+        {
+            return 0;
+        }
+        binding_count++;
+    }
+
     BeginTargetPassIfNeeded();
     if (g_pass == NULL)
     {
-        return;
+        return 0;
     }
 
     SDL_GPUGraphicsPipeline* pipeline = GetPipeline(primitive);
     if (pipeline == NULL)
     {
-        return;
+        return 0;
     }
     if (pipeline != g_last_bound_pipeline)
     {
@@ -3962,31 +4307,17 @@ static void BindDrawState(unsigned int primitive)
         g_material_uniform_dirty = 0;
     }
 
-    GPUVaoEntry* vao = &g_vaos[g_bound_vao];
-    SDL_GPUBufferBinding bindings[4] = {};
-    unsigned int binding_count = 0;
-
-    for (unsigned int i = 0; i < vao->num_buffers && i < 4; i++)
-    {
-        GPUBufferEntry* bo = BufferEntry(vao->buffers[i]);
-        if (bo != NULL && bo->buffer != NULL)
-        {
-            bindings[binding_count].buffer = bo->buffer;
-            bindings[binding_count].offset = 0;
-            binding_count++;
-        }
-    }
-
     /* Skip the re-bind when the buffer set is identical to the last draw's.
-     * Compare handles (not just the VAO id) so a buffer that grew — and was
-     * recreated with a new handle — is correctly re-bound. */
+     * Compare handles and offsets (not just the VAO id) so a buffer that grew
+     * or was streamed again is correctly re-bound. */
     if (binding_count > 0)
     {
         int changed = !g_vertex_binding_valid
                       || binding_count != g_last_vertex_buffer_count;
         for (unsigned int i = 0; !changed && i < binding_count; i++)
         {
-            if (bindings[i].buffer != g_last_vertex_buffers[i])
+            if (bindings[i].buffer != g_last_vertex_buffers[i].buffer
+                || bindings[i].offset != g_last_vertex_buffers[i].offset)
             {
                 changed = 1;
             }
@@ -3996,7 +4327,7 @@ static void BindDrawState(unsigned int primitive)
             SDL_BindGPUVertexBuffers(g_pass, 0, bindings, binding_count);
             for (unsigned int i = 0; i < binding_count; i++)
             {
-                g_last_vertex_buffers[i] = bindings[i].buffer;
+                g_last_vertex_buffers[i] = bindings[i];
             }
             g_last_vertex_buffer_count = binding_count;
             g_vertex_binding_valid = 1;
@@ -4058,6 +4389,8 @@ static void BindDrawState(unsigned int primitive)
             g_sampler_binding_valid = 1;
         }
     }
+
+    return 1;
 }
 
 void MikuPan_GPUDrawArrays(unsigned int gl_mode, int first, int count)
@@ -4067,9 +4400,7 @@ void MikuPan_GPUDrawArrays(unsigned int gl_mode, int first, int count)
         return;
     }
 
-    BindDrawState(gl_mode);
-
-    if (g_pass != NULL)
+    if (BindDrawState(gl_mode))
     {
         SDL_DrawGPUPrimitives(g_pass, (Uint32) count, 1, (Uint32) first, 0);
     }
@@ -4085,25 +4416,22 @@ void MikuPan_GPUDrawElements(unsigned int gl_mode, int count,
         return;
     }
 
-    BindDrawState(gl_mode);
-    GPUVaoEntry* vao = &g_vaos[g_bound_vao];
-    GPUBufferEntry* ibo = BufferEntry(vao->ibo);
-
-    if (g_pass != NULL && ibo != NULL && ibo->buffer != NULL)
+    SDL_GPUBufferBinding binding = {};
+    if (ResolveBufferBinding(BufferEntry(g_vaos[g_bound_vao].ibo), &binding)
+        && BindDrawState(gl_mode))
     {
         SDL_GPUIndexElementSize index_size =
             gl_index_type == GL_UNSIGNED_SHORT ? SDL_GPU_INDEXELEMENTSIZE_16BIT
                                                : SDL_GPU_INDEXELEMENTSIZE_32BIT;
         /* Index binding persists across draws in a pass; skip the re-bind when
          * the same index buffer + element size is already bound. */
-        if (!g_index_binding_valid || ibo->buffer != g_last_index_buffer
+        if (!g_index_binding_valid
+            || binding.buffer != g_last_index_buffer.buffer
+            || binding.offset != g_last_index_buffer.offset
             || index_size != g_last_index_size)
         {
-            SDL_GPUBufferBinding binding = {};
-            binding.buffer = ibo->buffer;
-            binding.offset = 0;
             SDL_BindGPUIndexBuffer(g_pass, &binding, index_size);
-            g_last_index_buffer = ibo->buffer;
+            g_last_index_buffer = binding;
             g_last_index_size = index_size;
             g_index_binding_valid = 1;
         }

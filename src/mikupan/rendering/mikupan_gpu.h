@@ -167,6 +167,13 @@ int MikuPan_GPUGetSceneMSAA(void);
 
 unsigned int MikuPan_GPUCreateBuffer(unsigned int size,
                                      MikuPan_GPUBufferKind kind);
+/// A buffer whose contents are uploaded again for every frame that draws it.
+/// Any number of uploads per frame is cheap: each draw reads the upload that
+/// preceded it, and none of them interrupts the render pass.
+unsigned int MikuPan_GPUCreateStreamBuffer(MikuPan_GPUBufferKind kind);
+/// Whether the buffer holds contents a draw can use right now. False for a
+/// stream buffer not yet uploaded this frame and after a failed upload.
+int MikuPan_GPUIsBufferDrawable(unsigned int id);
 unsigned int MikuPan_GPUCreateUniformCPUBuffer(unsigned int size);
 void MikuPan_GPUReleaseBuffer(unsigned int id);
 unsigned int MikuPan_GPUGetLiveBufferCount(void);
