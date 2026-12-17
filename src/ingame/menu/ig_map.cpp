@@ -46,18 +46,20 @@ static void ClearMapSpriteTextures();
 static MikuPan_TextureInfo *EnsureMapTextureForLabel(u_short label);
 static MikuPan_TextureInfo *FindCachedMapTextureByTex0(uint64_t tex0_value);
 static MikuPan_TextureInfo *LookupMapTextureForLabel(u_short label);
+static void MiniMapUpdateLayout();
+static float MapPos(float pos, u_char mini);
 static void MiniMapPanel(u_char alp);
 static void MiniMapFrame(u_char alp);
 static void MiniMapClipBegin();
 static void MiniMapClipEnd();
 static void DrawMapExtendedShroud(u_char alp);
 static u_short MapExtendedShroudSize(float value);
-static void MapPlayer(short int mov_px, short int mov_py, u_char alp);
-static void MapChrCtrl(short int pos_x, short int pos_y, u_char alp);
-static void MapChrSet(u_char id, short int pos_x, short int pos_y, int rgb, u_char alp, float scl, int pri);
-static void PutChrForMap(u_short chr_lbl, short int pos_x, short int pos_y, int rgb, u_char alp, float scl, int pri);
+static void MapPlayer(short int mov_px, short int mov_py, u_char alp, u_char mini);
+static void MapChrCtrl(float pos_x, float pos_y, u_char alp);
+static void MapChrSet(u_char id, float pos_x, float pos_y, int rgb, u_char alp, float scl, int pri);
+static void PutChrForMap(u_short chr_lbl, float pos_x, float pos_y, int rgb, u_char alp, float scl, int pri);
 static void PutIcnForMap(u_short chr_lbl, short int pos_x, short int pos_y, short int rot, u_char alp, float scl);
-static void PutIcnForMap2(u_char type, short int pos_x, short int pos_y, short int rot, u_char alp, float scl, u_char sz_ptn);
+static void PutIcnForMap2(u_char type, float pos_x, float pos_y, short int rot, u_char alp, float scl, u_char sz_ptn);
 static void DspLayOut(short int pos_x, short int pos_y, u_char alpha);
 static void MapTri(short int pos_x, short int pos_y, u_char alpha);
 static u_char MapExstFlr(u_char id, u_char flr);
@@ -163,20 +165,23 @@ static const int MAP_PLAY_DATA_SPRITE_ADDRESS = 0x1d266c0;
 static const int MAP_SPRITE_ADDRESS = PL_SMAP_PK2_ADDRESS;
 #endif
 
-static const short int MINIMAP_CENTER_X = 560;
-static const short int MINIMAP_CENTER_Y = 80;
-static const u_short MINIMAP_PANEL_W = 96;
-static const u_short MINIMAP_PANEL_H = 96;
+/* All in PS2 640x448 units, so the minimap keeps the same share of the screen
+ * height at every resolution. */
+static const u_short MINIMAP_PANEL_W = 136;
+static const u_short MINIMAP_PANEL_H = 136;
+static const short int MINIMAP_SCREEN_MARGIN = 16;
 static const u_short MINIMAP_FRAME_THICKNESS = 1;
-static const short int MINIMAP_PANEL_X = MINIMAP_CENTER_X - (MINIMAP_PANEL_W / 2);
-static const short int MINIMAP_PANEL_Y = MINIMAP_CENTER_Y - (MINIMAP_PANEL_H / 2);
-static const short int MINIMAP_CLIP_X = MINIMAP_PANEL_X + MINIMAP_FRAME_THICKNESS;
-static const short int MINIMAP_CLIP_Y = MINIMAP_PANEL_Y + MINIMAP_FRAME_THICKNESS;
 static const u_short MINIMAP_CLIP_W = MINIMAP_PANEL_W - MINIMAP_FRAME_THICKNESS * 2;
 static const u_short MINIMAP_CLIP_H = MINIMAP_PANEL_H - MINIMAP_FRAME_THICKNESS * 2;
 static const int MINIMAP_CLIP_PACKET_PRI = 0x55000;
 static const u_char MINIMAP_ALPHA = 86;
-static const u_char MINIMAP_SCL_NOW = 2;
+/* Map zoom in tenths, as MAP_CTRL::scl_now; the menu map uses 15 and 30. The
+ * whole floor is 512 map units across, so this shows about a third of it. */
+static const u_char MINIMAP_SCL_NOW = 8;
+static const float MINIMAP_PLAYER_SCL = 1.2f;
+/* Top-left corner of the panel, set by MiniMapUpdateLayout(). */
+static short int minimap_panel_x = 0;
+static short int minimap_panel_y = 0;
 static u_char map_common_sprite_file_uploaded = 0;
 static u_char map_sprite_textures_ready = 0;
 static MikuPan_TextureInfo *map_sprite_textures[MAP_END + 1] = {0};
@@ -390,6 +395,7 @@ void IngameMiniMapDisp()
     map.scl_mod = 0;
     map.line_alp = 0;
 
+    MiniMapUpdateLayout();
     MapInfo1(MINIMAP_ALPHA);
     map.here_bak = map.here_id;
     MapPrint(0, 0, MINIMAP_ALPHA, 1);
@@ -868,10 +874,11 @@ static void MapPrint(short int mov_px, short int mov_py, u_char alp, u_char mini
     int id;
     short int center_x;
     short int center_y;
-    short int map_ox;
-    short int map_oy;
-    short int door_mx;
-    short int door_my;
+    float map_scl;
+    float map_ox;
+    float map_oy;
+    float door_mx;
+    float door_my;
     u_char door_stts;
     DOOR_STTS_MAP dsmp;
     float bg_scl;
@@ -879,16 +886,13 @@ static void MapPrint(short int mov_px, short int mov_py, u_char alp, u_char mini
     u_char num_j;
     short int start_x;
     short int start_y;
-    short int x0;
-    short int y0;
-    short int x1;
-    short int y1;
 
-    center_x = mini != 0 ? MINIMAP_CENTER_X : 321;
-    center_y = mini != 0 ? MINIMAP_CENTER_Y : 214;
+    center_x = mini != 0 ? minimap_panel_x + MINIMAP_PANEL_W / 2 : 321;
+    center_y = mini != 0 ? minimap_panel_y + MINIMAP_PANEL_H / 2 : 214;
 
-    map_ox = (mov_px + center_x) - (short)((map.scl_now / 10.0f) * plyr_wrk.move_box.pos[0] / 100.0f);
-    map_oy = (mov_py + center_y) - (short)((map.scl_now / 10.0f) * (512.0f - (plyr_wrk.move_box.pos[2] * 0.99f) / 100.0f));
+    map_scl = map.scl_now / 10.0f;
+    map_ox = (mov_px + center_x) - MapPos(map_scl * plyr_wrk.move_box.pos[0] / 100.0f, mini);
+    map_oy = (mov_py + center_y) - MapPos(map_scl * (512.0f - (plyr_wrk.move_box.pos[2] * 0.99f) / 100.0f), mini);
 
     bg_scl = map.scl_now / 15.0f;
 
@@ -899,8 +903,8 @@ static void MapPrint(short int mov_px, short int mov_py, u_char alp, u_char mini
     }
     else
     {
-        start_x = map_ox % (short)(bg_scl * 160);
-        start_y = map_oy % (short)(bg_scl * 112);
+        start_x = (short)map_ox % (short)(bg_scl * 160);
+        start_y = (short)map_oy % (short)(bg_scl * 112);
 
         num_i = (u_char)(640 / (bg_scl * 160)) + 1;
         num_j = (u_char)(448 / (bg_scl * 112)) + 1;
@@ -935,11 +939,8 @@ static void MapPrint(short int mov_px, short int mov_py, u_char alp, u_char mini
         {
             if (map_svp_pos[i].room == id && map_svp_pos[i].flr == map.flr)
             {
-                x0 = (map.scl_now / 10.0f) * (map_svp_pos[i].px / 100.0f);
-                y0 = (map.scl_now / 10.0f) * (512 - map_svp_pos[i].py / 100.0f);
-
-                door_mx = map_ox + x0;
-                door_my = map_oy + y0;
+                door_mx = map_ox + MapPos(map_scl * (map_svp_pos[i].px / 100.0f), mini);
+                door_my = map_oy + MapPos(map_scl * (512 - map_svp_pos[i].py / 100.0f), mini);
 
                 PutIcnForMap2(LIFEBAR_WAKU_3, door_mx, door_my, 0, alp, map.scl_now / 10.0f, 0);
             }
@@ -975,11 +976,8 @@ static void MapPrint(short int mov_px, short int mov_py, u_char alp, u_char mini
         break;
         }
 
-        x1 = (map.scl_now / 10.0f) * map_door_pos[i].px;
-        y1 = (map.scl_now / 10.0f) * (512 - map_door_pos[i].py);
-
-        door_mx = map_ox + x1;
-        door_my = map_oy + y1;
+        door_mx = map_ox + MapPos(map_scl * map_door_pos[i].px, mini);
+        door_my = map_oy + MapPos(map_scl * (512 - map_door_pos[i].py), mini);
 
         if (door_stts != 0xff && map_door_pos[i].flr == map.flr)
         {
@@ -996,7 +994,7 @@ static void MapPrint(short int mov_px, short int mov_py, u_char alp, u_char mini
 
     if (map.flr == map_wrk.floor)
     {
-        MapPlayer((mov_px + center_x) - 321, (mov_py + center_y) - 214, alp);
+        MapPlayer((mov_px + center_x) - 321, (mov_py + center_y) - 214, alp, mini);
     }
 
     if (mini != 0)
@@ -1014,24 +1012,44 @@ static void MapPrint(short int mov_px, short int mov_py, u_char alp, u_char mini
     PutSpriteYW(MAP_BACK_MASK1, MAP_BACK_MASK4, 0.0f, 0.0f, 0.0f, 0x808080, 128.0f, 2.6890757f, 2.698795f, 1, 0xff, 1, 0, 0);
 }
 
+/// Anchors the minimap to the top-right corner of the visible screen, which on
+/// widescreen lies outside the original 4:3 area.
+static void MiniMapUpdateLayout()
+{
+    float half_w;
+    float half_h;
+
+    MikuPan_GetFullScreenHalfExtent(&half_w, &half_h);
+
+    minimap_panel_x = (short int)(PS2_CENTER_X + half_w) - MINIMAP_SCREEN_MARGIN - MINIMAP_PANEL_W;
+    minimap_panel_y = (short int)(PS2_CENTER_Y - half_h) + MINIMAP_SCREEN_MARGIN;
+}
+
+/// The menu map sits on whole PS2 pixels. The minimap scrolls with the player
+/// all the time, so it keeps the fraction or it would visibly step.
+static float MapPos(float pos, u_char mini)
+{
+    return mini != 0 ? pos : (float)(short int)pos;
+}
+
 static void MiniMapPanel(u_char alp)
 {
     const float panel_alp = alp * 0.55f;
 
-    PolySquareYW(MINIMAP_PANEL_X, MINIMAP_PANEL_Y, MINIMAP_PANEL_W, MINIMAP_PANEL_H,
+    PolySquareYW(minimap_panel_x, minimap_panel_y, MINIMAP_PANEL_W, MINIMAP_PANEL_H,
                  0x000000, panel_alp, 1.0f, 1.0f, 0x65000, 0, 0, 0);
 }
 
 static void MiniMapFrame(u_char alp)
 {
-    PolySquareYW(MINIMAP_PANEL_X, MINIMAP_PANEL_Y, MINIMAP_PANEL_W, MINIMAP_FRAME_THICKNESS,
+    PolySquareYW(minimap_panel_x, minimap_panel_y, MINIMAP_PANEL_W, MINIMAP_FRAME_THICKNESS,
                  0x808080, alp, 1.0f, 1.0f, 0x54000, 0, 0, 0);
-    PolySquareYW(MINIMAP_PANEL_X, MINIMAP_PANEL_Y + MINIMAP_PANEL_H - MINIMAP_FRAME_THICKNESS,
+    PolySquareYW(minimap_panel_x, minimap_panel_y + MINIMAP_PANEL_H - MINIMAP_FRAME_THICKNESS,
                  MINIMAP_PANEL_W, MINIMAP_FRAME_THICKNESS,
                  0x808080, alp, 1.0f, 1.0f, 0x54000, 0, 0, 0);
-    PolySquareYW(MINIMAP_PANEL_X, MINIMAP_PANEL_Y, MINIMAP_FRAME_THICKNESS, MINIMAP_PANEL_H,
+    PolySquareYW(minimap_panel_x, minimap_panel_y, MINIMAP_FRAME_THICKNESS, MINIMAP_PANEL_H,
                  0x808080, alp, 1.0f, 1.0f, 0x54000, 0, 0, 0);
-    PolySquareYW(MINIMAP_PANEL_X + MINIMAP_PANEL_W - MINIMAP_FRAME_THICKNESS, MINIMAP_PANEL_Y,
+    PolySquareYW(minimap_panel_x + MINIMAP_PANEL_W - MINIMAP_FRAME_THICKNESS, minimap_panel_y,
                  MINIMAP_FRAME_THICKNESS, MINIMAP_PANEL_H,
                  0x808080, alp, 1.0f, 1.0f, 0x54000, 0, 0, 0);
 }
@@ -1049,6 +1067,8 @@ static void MiniMapClipBegin()
     int y0;
     int x1;
     int y1;
+    const short int clip_x = minimap_panel_x + MINIMAP_FRAME_THICKNESS;
+    const short int clip_y = minimap_panel_y + MINIMAP_FRAME_THICKNESS;
 
     render_w = MikuPan_GetRenderResolutionWidth();
     render_h = MikuPan_GetRenderResolutionHeight();
@@ -1063,10 +1083,10 @@ static void MiniMapClipBegin()
     (void)viewport_w;
     (void)viewport_h;
 
-    x0 = (int)(viewport_x + MINIMAP_CLIP_X * viewport_scale);
-    y0 = (int)(viewport_y + MINIMAP_CLIP_Y * viewport_scale);
-    x1 = (int)(viewport_x + (MINIMAP_CLIP_X + MINIMAP_CLIP_W) * viewport_scale + 0.999f);
-    y1 = (int)(viewport_y + (MINIMAP_CLIP_Y + MINIMAP_CLIP_H) * viewport_scale + 0.999f);
+    x0 = (int)(viewport_x + clip_x * viewport_scale);
+    y0 = (int)(viewport_y + clip_y * viewport_scale);
+    x1 = (int)(viewport_x + (clip_x + MINIMAP_CLIP_W) * viewport_scale + 0.999f);
+    y1 = (int)(viewport_y + (clip_y + MINIMAP_CLIP_H) * viewport_scale + 0.999f);
 
     x0 = MikuPan_ClampInt(x0, 0, render_w);
     y0 = MikuPan_ClampInt(y0, 0, render_h);
@@ -1080,7 +1100,7 @@ static void MiniMapClipBegin()
 
     MikuPan_FlushTexturedSpriteBatch();
     MikuPan_GPUSetScissor(x0, y0, x1 - x0, y1 - y0);
-    SetScissor(MINIMAP_CLIP_PACKET_PRI, MINIMAP_CLIP_X, MINIMAP_CLIP_Y / 2,
+    SetScissor(MINIMAP_CLIP_PACKET_PRI, clip_x, clip_y / 2,
                MINIMAP_CLIP_W, (MINIMAP_CLIP_H + 1) / 2);
 }
 
@@ -1132,12 +1152,15 @@ static u_short MapExtendedShroudSize(float value)
     return (u_short) (value + 4.999f);
 }
 
-static void MapPlayer(short int mov_px, short int mov_py, u_char alp)
+static void MapPlayer(short int mov_px, short int mov_py, u_char alp, u_char mini)
 {
     int i;
     float now_rd;
-    short int x[3];
-    short int y[3];
+    float scl;
+    float x[3];
+    float y[3];
+
+    scl = mini != 0 ? MINIMAP_PLAYER_SCL : map.scl_now / 10.0f;
 
     for (i = 0; i < 3; i++)
     {
@@ -1153,20 +1176,20 @@ static void MapPlayer(short int mov_px, short int mov_py, u_char alp)
         }
         if (i == 0)
         {
-            x[0] = +(map.scl_now / 10.0f) * 7.0f * SgSinf(now_rd) + mov_px + 1.0f;
-            y[0] = -(map.scl_now / 10.0f) * 7.0f * SgCosf(now_rd) + mov_py + -10.0f;
+            x[0] = MapPos(+scl * 7.0f * SgSinf(now_rd) + mov_px + 1.0f, mini);
+            y[0] = MapPos(-scl * 7.0f * SgCosf(now_rd) + mov_py + -10.0f, mini);
         }
         else
         {
-            x[i] = +(map.scl_now / 10.0f) * 4.0f * SgSinf(now_rd) + mov_px + 1.0f;
-            y[i] = -(map.scl_now / 10.0f) * 4.0f * SgCosf(now_rd) + mov_py + -10.0f;
+            x[i] = MapPos(+scl * 4.0f * SgSinf(now_rd) + mov_px + 1.0f, mini);
+            y[i] = MapPos(-scl * 4.0f * SgCosf(now_rd) + mov_py + -10.0f, mini);
         }
     }
 
     SetTriangle(0x55000, x[0], y[0], x[1], y[1], x[2], y[2], 0xff, 0x0b, 0x00, alp);
 }
 
-static void MapChrCtrl(short int pos_x, short int pos_y, u_char alp)
+static void MapChrCtrl(float pos_x, float pos_y, u_char alp)
 {
     int id;
     int rgb;
@@ -1215,7 +1238,7 @@ static void MapChrCtrl(short int pos_x, short int pos_y, u_char alp)
     }
 }
 
-static void MapChrSet(u_char id, short int pos_x, short int pos_y, int rgb, u_char alp, float scl, int pri)
+static void MapChrSet(u_char id, float pos_x, float pos_y, int rgb, u_char alp, float scl, int pri)
 {
     switch(id)
     {
@@ -1295,7 +1318,7 @@ static void MapChrSet(u_char id, short int pos_x, short int pos_y, int rgb, u_ch
     }
 }
 
-static void PutChrForMap(u_short chr_lbl, short int pos_x, short int pos_y, int rgb, u_char alp, float scl, int pri)
+static void PutChrForMap(u_short chr_lbl, float pos_x, float pos_y, int rgb, u_char alp, float scl, int pri)
 {
     DISP_SPRT ds;
     MikuPan_TextureInfo *texture_info;
@@ -1371,7 +1394,7 @@ static void PutIcnForMap(u_short chr_lbl, short int pos_x, short int pos_y, shor
     }
 }
 
-static void PutIcnForMap2(u_char type, short int pos_x, short int pos_y, short int rot, u_char alp, float scl, u_char sz_ptn)
+static void PutIcnForMap2(u_char type, float pos_x, float pos_y, short int rot, u_char alp, float scl, u_char sz_ptn)
 {
     SQAR_DAT base;
     DISP_SQAR ds;
@@ -1426,6 +1449,17 @@ static void PutIcnForMap2(u_char type, short int pos_x, short int pos_y, short i
         base.alpha = alp;
 
         CopySqrDToSqr(&ds, &base);
+
+        /* DISP_SQAR corners are integers: hold them in 1/16 pixel and scale
+         * back, so the minimap's icons follow its sub-pixel scrolling. */
+        for (int i = 0; i < 4; i++)
+        {
+            ds.x[i] = (int)((pos_x - (base.w >> 1) + ((i & 1) != 0 ? base.w : 0)) * 16.0f);
+            ds.y[i] = (int)((pos_y - (base.h >> 1) + ((i & 2) != 0 ? base.h : 0)) * 16.0f);
+        }
+
+        ds.scw = 1.0f / 16.0f;
+        ds.sch = 1.0f / 16.0f;
 
         ds.rot = rot;
 
