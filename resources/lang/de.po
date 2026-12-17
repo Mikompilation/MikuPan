@@ -801,6 +801,12 @@ msgstr "Sucher oben halten"
 msgid "Do not lower the Camera Obscura when an apparition event begins."
 msgstr "Senkt die Camera Obscura nicht ab, wenn ein Erscheinungsereignis beginnt."
 
+msgid "Original Title Screen"
+msgstr "Originaler Titelbildschirm"
+
+msgid "Use the original game's title screen and menu. These settings are then found under New Game, Option."
+msgstr "Verwendet den Titelbildschirm und das Menü des Originalspiels. Diese Einstellungen finden sich dann unter „Neues Spiel“ im Eintrag „Option“."
+
 msgid "Mini Map"
 msgstr "Minikarte"
 

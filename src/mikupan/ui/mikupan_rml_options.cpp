@@ -1442,6 +1442,13 @@ Page GamePage(void)
         }));
 
     rows.push_back(Heading("Interface"));
+    /* Only the setting: the title reads it when it next loads, and
+     * MikuPan_TitleSetUseRoomBackground would start its music here. */
+    rows.push_back(Toggle(
+        "Original Title Screen",
+        Fixed("Use the original game's title screen and menu. These settings are then found under New Game, Option."),
+        [] { return mikupan_configuration.title_room_background == 0; },
+        [](bool on) { mikupan_configuration.title_room_background = on ? 0 : 1; }));
     rows.push_back(Toggle(
         "Mini Map", Fixed("Show the corner map while exploring."),
         [] { return mikupan_configuration.minimap_enabled != 0; },

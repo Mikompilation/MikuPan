@@ -88,6 +88,10 @@ extern FOD_EFF_PARAM eff_param;
 static int exit_prompt_open = 0;
 static int exit_prompt_sel = 1;
 
+/* Set while the settings were opened from the original title's "Game Start /
+ * Option" page, so closing them returns to that page. */
+static int settings_from_mode_sel = 0;
+
 #define PI 3.1415927f
 #define DEG2RAD(x) ((float)(x)*PI/180.0f)
 
@@ -144,9 +148,11 @@ static int TitleRmlCommandConfirmsOriginalMenuItem(int command)
            || command == MIKUPAN_RML_TITLE_COMMAND_ALBUM;
 }
 
-static void TitleOpenSettingsMode(void)
+/* Both title screens open the RmlUi settings. The title screen can be switched
+ * from there, so "selection" is the entry to return to on the RmlUi title. */
+static void TitleOpenSettingsMode(int selection)
 {
-    MikuPan_RmlTitleNotifySettingsOpened(title_wrk.csr);
+    MikuPan_RmlTitleNotifySettingsOpened(selection);
     ModeSlctInit(3, 5);
     title_wrk.mode = TITLE_TITLE_SEL_BGMREQ;
     OutGameModeChange(OUTGAME_MODE_MODESEL);
@@ -162,7 +168,8 @@ static int TitleConfirmSettingsOrExit(int rml_title)
 
     if (title_wrk.csr == 3)
     {
-        TitleOpenSettingsMode();
+        settings_from_mode_sel = 0;
+        TitleOpenSettingsMode(title_wrk.csr);
         SeStartFix(SE_CLIC, 0, 0x1000, 0x1000, 0);
         return 1;
     }
@@ -657,10 +664,20 @@ void TitleCtrl()
 
         {
             int restored_selection = MikuPan_RmlTitleConsumeSettingsReturnSelection();
+            int from_mode_sel = settings_from_mode_sel;
+            settings_from_mode_sel = 0;
+
             if (restored_selection >= 0 && TitleRmlScreenActive() != 0)
             {
                 title_wrk.csr = restored_selection;
                 title_wrk.mode = TITLE_TITLE_SEL;
+                break;
+            }
+
+            if (restored_selection >= 0 && from_mode_sel != 0)
+            {
+                title_wrk.csr = 1;
+                title_wrk.mode = TITLE_MODE_SEL;
                 break;
             }
         }
@@ -2146,6 +2163,17 @@ void TitleStartSlctYW(u_char pad_off, u_char alp_max)
         {
         case TITLE_INIT:
             NewGameInit();
+
+            if (rml_title == 0)
+            {
+                /* The original title asks "Game Start / Option" next. */
+                title_wrk.mode = TITLE_MODE_SEL;
+                title_wrk.csr = 0;
+
+                SeStartFix(SE_CLIC, 0, 0x1000, 0x1000, 0);
+                break;
+            }
+
             EAdpcmFadeOut(60);
             ingame_wrk.game = 0;
             GameModeChange(GAME_MODE_INIT);
@@ -2462,12 +2490,8 @@ void TitleSelectModeYW(u_char pad_off, u_char alp_max)
         break;
         case TITLE_WAIT:
             SeStartFix(SE_CLIC, 0, 0x1000, 0x1000, 0);
-            ModeSlctInit(3, 5);
-
-            title_wrk.mode = 27;
-
-            OutGameModeChange(OUTGAME_MODE_MODESEL);
-            EAdpcmFadeOut(60);
+            settings_from_mode_sel = 1;
+            TitleOpenSettingsMode(3);
         break;
         }
     }
