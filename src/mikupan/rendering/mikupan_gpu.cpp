@@ -131,6 +131,13 @@ static SDL_GPURenderPass* g_pass = NULL;
 static SDL_GPUTexture* g_swapchain = NULL;
 static SDL_GPUTextureFormat g_swapchain_format = SDL_GPU_TEXTUREFORMAT_INVALID;
 static int g_swapchain_vsync = 1;
+
+/* A swapchain texture cannot be read back, so a captured frame is drawn into
+ * this texture first and copied to the window afterwards. */
+static MikuPan_GPUWindowCaptureCallback g_window_capture_done = NULL;
+static SDL_GPUTexture* g_window_capture = NULL;
+static int g_window_capture_width = 0;
+static int g_window_capture_height = 0;
 static int g_swapchain_hdr_requested = 0;
 static int g_swapchain_hdr_active = 0;
 
@@ -1295,9 +1302,109 @@ void MikuPan_GPUFlushRenderPass(void)
     }
 }
 
+void MikuPan_GPURequestWindowCapture(MikuPan_GPUWindowCaptureCallback done)
+{
+    g_window_capture_done = done;
+}
+
+/// Create the texture that stands in for the window this frame.
+static SDL_GPUTexture* CreateWindowCapture(int width, int height)
+{
+    SDL_GPUTextureCreateInfo info{};
+    info.type = SDL_GPU_TEXTURETYPE_2D;
+    info.format = g_swapchain_format;
+    info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    info.width = (Uint32) width;
+    info.height = (Uint32) height;
+    info.layer_count_or_depth = 1;
+    info.num_levels = 1;
+    info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    g_window_capture_width = width;
+    g_window_capture_height = height;
+    return SDL_CreateGPUTexture(g_device, &info);
+}
+
+static void PresentWindowCapture(void)
+{
+    SDL_GPUBlitInfo blit = {};
+    blit.source.texture = g_window_capture;
+    blit.source.w = (Uint32) g_window_capture_width;
+    blit.source.h = (Uint32) g_window_capture_height;
+    blit.destination.texture = g_swapchain;
+    blit.destination.w = blit.source.w;
+    blit.destination.h = blit.source.h;
+    blit.load_op = SDL_GPU_LOADOP_DONT_CARE;
+    blit.filter = SDL_GPU_FILTER_NEAREST;
+    SDL_BlitGPUTexture(g_cmd, &blit);
+}
+
+/// Read the captured frame back. Runs after the frame has been submitted.
+static void FinishWindowCapture(void)
+{
+    const int width = g_window_capture_width;
+    const int height = g_window_capture_height;
+    const unsigned int size = (unsigned int) (width * height * 4);
+    const bool bgra = g_swapchain_format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM
+                      || g_swapchain_format
+                             == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
+    MikuPan_GPUWindowCaptureCallback done = g_window_capture_done;
+    g_window_capture_done = NULL;
+
+    SDL_GPUTransferBuffer* transfer =
+        SDL_GPUTextureFormatTexelBlockSize(g_swapchain_format) == 4
+            ? AcquireReadbackTransfer(size) : NULL;
+    SDL_GPUCommandBuffer* cmd =
+        transfer != NULL ? SDL_AcquireGPUCommandBuffer(g_device) : NULL;
+    if (cmd != NULL)
+    {
+        SDL_GPUTextureRegion src = {};
+        src.texture = g_window_capture;
+        src.w = (Uint32) width;
+        src.h = (Uint32) height;
+        src.d = 1;
+        SDL_GPUTextureTransferInfo dst = {};
+        dst.transfer_buffer = transfer;
+        SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+        SDL_DownloadFromGPUTexture(copy, &src, &dst);
+        SDL_EndGPUCopyPass(copy);
+
+        SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        if (fence != NULL)
+        {
+            SDL_WaitForGPUFences(g_device, true, &fence, 1);
+            SDL_ReleaseGPUFence(g_device, fence);
+            Uint8* pixels = (Uint8*) SDL_MapGPUTransferBuffer(g_device, transfer,
+                                                              false);
+            if (pixels != NULL)
+            {
+                for (unsigned int i = 0; bgra && i < size; i += 4)
+                {
+                    const Uint8 blue = pixels[i];
+                    pixels[i] = pixels[i + 2];
+                    pixels[i + 2] = blue;
+                }
+                done(pixels, width, height);
+                SDL_UnmapGPUTransferBuffer(g_device, transfer);
+            }
+        }
+        DoneWithReadbackTransfer();
+    }
+    else
+    {
+        info_log("Window capture failed: %s", SDL_GetError());
+    }
+
+    SDL_ReleaseGPUTexture(g_device, g_window_capture);
+    g_window_capture = NULL;
+}
+
 void MikuPan_GPUEndFrame(void)
 {
     MikuPan_GPUFlushRenderPass();
+    if (g_window_capture != NULL)
+    {
+        PresentWindowCapture();
+    }
     FlushDepthQueryQueuedRequests();
     FlushStreamData();
 
@@ -1321,6 +1428,11 @@ void MikuPan_GPUEndFrame(void)
         {
             SDL_SubmitGPUCommandBuffer(g_cmd);
         }
+    }
+
+    if (g_window_capture != NULL)
+    {
+        FinishWindowCapture();
     }
 
     g_cmd = NULL;
@@ -4094,6 +4206,17 @@ void MikuPan_GPUSetTarget(MikuPan_GPUTarget target, int clear)
         {
             SDL_GetWindowSizeInPixels(g_window, &g_target_width,
                                       &g_target_height);
+        }
+
+        if (g_window_capture_done != NULL && g_window_capture == NULL
+            && g_swapchain != NULL && swapchain_width > 0)
+        {
+            g_window_capture = CreateWindowCapture(g_target_width,
+                                                   g_target_height);
+        }
+        if (g_window_capture != NULL)
+        {
+            g_target_color = g_window_capture;
         }
     }
     else

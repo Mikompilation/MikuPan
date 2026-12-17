@@ -154,6 +154,13 @@ SDL_GPUTextureFormat MikuPan_GPUGetSwapchainFormat(void);
 void MikuPan_GPUBeginFrame(void);
 void MikuPan_GPUEndFrame(void);
 void MikuPan_GPUFlushRenderPass(void);
+
+/// Receives a finished frame exactly as the window shows it, as top-down RGBA8.
+typedef void (*MikuPan_GPUWindowCaptureCallback)(const unsigned char *rgba,
+                                                 int width, int height);
+/// Capture the next frame drawn to the window. `done` runs once, when that
+/// frame ends.
+void MikuPan_GPURequestWindowCapture(MikuPan_GPUWindowCaptureCallback done);
 void MikuPan_GPUBeginRenderPass(void);
 void MikuPan_GPUResolveSceneForSampling(void);
 void MikuPan_GPUResolveSceneForPresent(void);
