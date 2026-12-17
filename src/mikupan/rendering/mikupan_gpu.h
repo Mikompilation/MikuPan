@@ -154,6 +154,13 @@ SDL_GPUTextureFormat MikuPan_GPUGetSwapchainFormat(void);
 void MikuPan_GPUBeginFrame(void);
 void MikuPan_GPUEndFrame(void);
 void MikuPan_GPUFlushRenderPass(void);
+
+/// Receives a finished frame exactly as the window shows it, as top-down RGBA8.
+typedef void (*MikuPan_GPUWindowCaptureCallback)(const unsigned char *rgba,
+                                                 int width, int height);
+/// Capture the next frame drawn to the window. `done` runs once, when that
+/// frame ends.
+void MikuPan_GPURequestWindowCapture(MikuPan_GPUWindowCaptureCallback done);
 void MikuPan_GPUBeginRenderPass(void);
 void MikuPan_GPUResolveSceneForSampling(void);
 void MikuPan_GPUResolveSceneForPresent(void);
@@ -167,6 +174,13 @@ int MikuPan_GPUGetSceneMSAA(void);
 
 unsigned int MikuPan_GPUCreateBuffer(unsigned int size,
                                      MikuPan_GPUBufferKind kind);
+/// A buffer whose contents are uploaded again for every frame that draws it.
+/// Any number of uploads per frame is cheap: each draw reads the upload that
+/// preceded it, and none of them interrupts the render pass.
+unsigned int MikuPan_GPUCreateStreamBuffer(MikuPan_GPUBufferKind kind);
+/// Whether the buffer holds contents a draw can use right now. False for a
+/// stream buffer not yet uploaded this frame and after a failed upload.
+int MikuPan_GPUIsBufferDrawable(unsigned int id);
 unsigned int MikuPan_GPUCreateUniformCPUBuffer(unsigned int size);
 void MikuPan_GPUReleaseBuffer(unsigned int id);
 unsigned int MikuPan_GPUGetLiveBufferCount(void);
