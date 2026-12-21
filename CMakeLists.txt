@@ -354,6 +354,8 @@ set(MIKUPAN_SOURCES
         "src/mikupan/io/mikupan_xbox_convert.h"
         "src/mikupan/io/mikupan_xbox_costume.cpp"
         "src/mikupan/io/mikupan_xbox_costume.h"
+        src/mikupan/debug/mikupan_automation.cpp
+        src/mikupan/debug/mikupan_automation.h
         src/mikupan/mikupan_screenshot.cpp
         src/mikupan/mikupan_screenshot.h
         src/mikupan/mikupan_rng.cpp
