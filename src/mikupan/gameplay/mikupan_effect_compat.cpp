@@ -1,6 +1,7 @@
 #include "mikupan/mikupan_region.h"
 #include "mikupan/gameplay/mikupan_effect_compat.h"
 
+#include <math.h>
 #include <string.h>
 
 #include "sce/libgraph.h"
@@ -8,6 +9,7 @@
 #include "mikupan/mikupan_config.h"
 #include "mikupan/rendering/mikupan_renderer.h"
 #include "mikupan/rendering/mikupan_gpu.h"
+#include "mikupan/ui/mikupan_ui.h"
 
 #define MIKUPAN_GUS_QUEUE_MAX_VERTICES ((600 + 200 + (4 * 80)) * 6)
 #define MIKUPAN_GUS_QUEUE_MAX_BATCHES 16
@@ -57,6 +59,12 @@ int MikuPan_IsScreenDitherSoft(const sceGsTex0 *tex)
 {
     return MikuPan_IsScreenDitherTexture(tex) &&
            mikupan_configuration.renderer.dither_mode == 1;
+}
+
+int MikuPan_IsScreenDitherHidden(const sceGsTex0 *tex)
+{
+    return mikupan_configuration.renderer.noise_mode == MIKUPAN_NOISE_OFF &&
+           MikuPan_IsScreenDitherTexture(tex);
 }
 
 void MikuPan_ExpandScreenEffectQuadNoStretch(float *vertices, int vertex_count)
@@ -229,6 +237,49 @@ void MikuPan_ApplyScreenDitherPresentationScale(const sceGsTex0 *tex, float *ver
 }
 
 
+void MikuPan_MatchScreenDitherToRenderResolution(const sceGsTex0 *tex, float *vertices, int vertex_count)
+{
+    int i;
+    float base_u;
+    float base_v;
+    float tiles_x;
+    float tiles_y;
+    float texture_width;
+    float texture_height;
+
+    if (mikupan_configuration.renderer.noise_mode != MIKUPAN_NOISE_RENDER ||
+        !MikuPan_IsScreenDitherTexture(tex) || vertices == NULL || vertex_count <= 0)
+    {
+        return;
+    }
+
+    texture_width = (float)(1 << tex->TW);
+    texture_height = (float)(1 << tex->TH);
+    tiles_x = (float)MikuPan_GetRenderResolutionWidth() / texture_width;
+    tiles_y = (float)MikuPan_GetRenderResolutionHeight() / texture_height;
+
+    base_u = vertices[0];
+    base_v = vertices[1];
+
+    for (i = 1; i < vertex_count; i++)
+    {
+        base_u = fminf(base_u, vertices[i * 12 + 0]);
+        base_v = fminf(base_v, vertices[i * 12 + 1]);
+    }
+
+    /* Whole texels, so that every pixel centre lands on a texel centre. */
+    base_u = floorf(base_u * texture_width) / texture_width;
+    base_v = floorf(base_v * texture_height) / texture_height;
+
+    /* Derived from the final position, so it also holds for quads that do not
+     * start exactly at the edge of the render target. */
+    for (i = 0; i < vertex_count; i++)
+    {
+        float *vertex = vertices + i * 12;
+        vertex[0] = base_u + (vertex[8] + 1.0f) * 0.5f * tiles_x;
+        vertex[1] = base_v + (1.0f - vertex[9]) * 0.5f * tiles_y;
+    }
+}
 
 int MikuPan_TryScreenNegativeOverlay(u_char r, u_char g, u_char b, u_char alp, u_char alp2)
 {

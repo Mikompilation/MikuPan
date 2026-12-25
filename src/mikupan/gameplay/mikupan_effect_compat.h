@@ -19,8 +19,10 @@ void MikuPan_DrawQueuedGusObjects(void);
 int MikuPan_IsScreenDitherTexture(const sceGsTex0 *tex);
 int MikuPan_GetScreenDitherNearestSampler(const sceGsTex0 *tex, int original_nearest_sampler);
 int MikuPan_IsScreenDitherSoft(const sceGsTex0 *tex);
+int MikuPan_IsScreenDitherHidden(const sceGsTex0 *tex);
 void MikuPan_ApplyScreenDitherPresentationScale(const sceGsTex0 *tex, float *vertices, int vertex_count);
 void MikuPan_ExpandScreenEffectQuadNoStretch(float *vertices, int vertex_count);
+void MikuPan_MatchScreenDitherToRenderResolution(const sceGsTex0 *tex, float *vertices, int vertex_count);
 
 #ifdef __cplusplus
 }

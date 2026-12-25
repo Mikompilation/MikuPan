@@ -720,6 +720,12 @@ msgstr "Beleuchtungsmodus"
 msgid "Modern pixel lighting or PS2-style vertex lighting."
 msgstr "Modernes Pixel-Licht oder PS2-artiges Vertex-Licht."
 
+msgid "Screen Noise"
+msgstr "Bildrauschen"
+
+msgid "Grain of the noise over the picture. Original keeps the PS2's coarse grain; Render Resolution draws it one pixel fine; Off removes it."
+msgstr "Körnung des Rauschens über dem Bild. Original behält die grobe PS2-Körnung; Renderauflösung zeichnet es pixelfein; Aus entfernt es."
+
 msgid "Dither Filtering"
 msgstr "Dither-Filterung"
 

@@ -107,6 +107,7 @@ typedef struct
     int aspect_mode;     /* MikuPan_AspectMode */
     float aspect_custom; /* width / height, used when aspect_mode is CUSTOM */
     int smooth_2d;
+    int noise_mode; /* MikuPan_NoiseMode */
 } MikuPan_ConfigRenderer;
 
 /* Apply a window display mode to the SDL window.
@@ -141,6 +142,17 @@ enum MikuPan_AspectMode
     MIKUPAN_ASPECT_16_9 = 4,
     MIKUPAN_ASPECT_21_9 = 5,
     MIKUPAN_ASPECT_CUSTOM = 6,
+};
+
+/* Grain size of the full-screen noise overlay. ORIGINAL keeps the grain the
+ * PS2 picture had, however large the render target is; RENDER makes one noise
+ * texel cover one pixel of the render target; OFF does not draw it. */
+enum MikuPan_NoiseMode
+{
+    MIKUPAN_NOISE_ORIGINAL = 0,
+    MIKUPAN_NOISE_RENDER = 1,
+    MIKUPAN_NOISE_OFF = 2,
+    MIKUPAN_NOISE_MODE_COUNT = 3,
 };
 
 enum MikuPan_FinderViewportMaskMode

@@ -1192,6 +1192,18 @@ void MikuPan_UiSettingsRender(void)
             igCombo_Str_arr("Lighting Mode", &mikupan_configuration.renderer.lighting_mode,
                             display_lighting_modes, 2, -1);
 
+            const char* noise_modes[MIKUPAN_NOISE_MODE_COUNT];
+            for (int i = 0; i < MIKUPAN_NOISE_MODE_COUNT; i++)
+            {
+                noise_modes[i] = MikuPan_GetNoiseModeOptionLabel(i);
+            }
+            int noise_mode = MikuPan_GetSelectedNoiseModeOption();
+            if (igCombo_Str_arr("Screen Noise", &noise_mode, noise_modes,
+                                MIKUPAN_NOISE_MODE_COUNT, -1))
+            {
+                MikuPan_SelectNoiseModeOption(noise_mode);
+            }
+
             MikuPan_UiDitherModeCombo();
             igTextDisabled("Save Configuration to keep Dither Filtering after restart.");
 
@@ -2366,6 +2378,39 @@ int MikuPan_SelectDitherModeOption(int index)
     }
 
     mikupan_configuration.renderer.dither_mode = index;
+    return 1;
+}
+
+int MikuPan_GetNoiseModeOptionCount(void)
+{
+    return MIKUPAN_NOISE_MODE_COUNT;
+}
+
+int MikuPan_GetSelectedNoiseModeOption(void)
+{
+    return mikupan_configuration.renderer.noise_mode;
+}
+
+const char* MikuPan_GetNoiseModeOptionLabel(int index)
+{
+    static const char* const labels[MIKUPAN_NOISE_MODE_COUNT] = {
+        "Original (PS2)", "Render Resolution", "Off"};
+    if (index < 0 || index >= MIKUPAN_NOISE_MODE_COUNT)
+    {
+        return NULL;
+    }
+
+    return labels[index];
+}
+
+int MikuPan_SelectNoiseModeOption(int index)
+{
+    if (index < 0 || index >= MIKUPAN_NOISE_MODE_COUNT)
+    {
+        return 0;
+    }
+
+    mikupan_configuration.renderer.noise_mode = index;
     return 1;
 }
 

@@ -1356,12 +1356,21 @@ Page GraphicsPage(void)
         {"Pixel (Modern)", "Vertex (PS2)"}, [] { return MikuPan_GetLightingMode(); },
         [](int mode) { MikuPan_SetLightingMode(mode); }));
     rows.push_back(ListChoice(
+        "Screen Noise",
+        Fixed("Grain of the noise over the picture. Original keeps the PS2's coarse grain; "
+              "Render Resolution draws it one pixel fine; Off removes it."),
+        [] { return MikuPan_GetNoiseModeOptionCount(); },
+        [](int index) { return MikuPan_GetNoiseModeOptionLabel(index); },
+        [] { return MikuPan_GetSelectedNoiseModeOption(); },
+        [](int index) { (void) MikuPan_SelectNoiseModeOption(index); }));
+    rows.push_back(When(ListChoice(
         "Dither Filtering",
         Fixed("Native keeps the PS2 dither texture crisp. Soft smooths it for modern displays."),
         [] { return MikuPan_GetDitherModeOptionCount(); },
         [](int index) { return MikuPan_GetDitherModeOptionLabel(index); },
         [] { return MikuPan_GetSelectedDitherModeOption(); },
-        [](int index) { (void) MikuPan_SelectDitherModeOption(index); }));
+        [](int index) { (void) MikuPan_SelectDitherModeOption(index); }),
+        [] { return MikuPan_GetSelectedNoiseModeOption() != MIKUPAN_NOISE_OFF; }));
 
     rows.push_back(Heading("Camera Obscura"));
     rows.push_back(Choice(
