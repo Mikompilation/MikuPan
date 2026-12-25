@@ -11,7 +11,7 @@ MIKUPAN_NAMESPACE_BEGIN
 MIKUPAN_EXTERN_C {
 #endif
 
-// Extracts every ig_msg category plus every map's event/movie/special-event dialog (read straight out of IMG_HD.BIN/IMG_BD.BIN) and writes one game_text.po under resources/mods/text/<lang>/ -- one language on NTSC-U (en only), all 5 on the PAL/EU build.
+// Extracts every ig_msg category plus every map's event/movie/special-event dialog (read straight out of IMG_HD.BIN/IMG_BD.BIN) and writes one game_text.po under resources/mods/text/<lang>/ -- one language on NTSC-U (en only), all 5 on the PAL/EU build. Pages of a multi-page document are separated by {PAGE}.
 void MikuPan_GameTextExtractAllPOs(void);
 
 // Cached once per launch. English subtitle rendering stays disabled until the full bank is ready.
