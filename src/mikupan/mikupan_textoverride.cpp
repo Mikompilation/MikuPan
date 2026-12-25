@@ -378,6 +378,12 @@ bool EncodeControlCode(const std::string &token, std::vector<u_char> &out)
         return true;
     }
 
+    if (token == "PAGE")
+    {
+        out.push_back(kTerminator);
+        return true;
+    }
+
     if (token == "ICON:LOCK?")
     {
         out.push_back(0x50);
@@ -505,7 +511,45 @@ int64_t AppendControlCode(const std::vector<u_char> &buf, int64_t i, std::string
     return 0;
 }
 
-std::string DecodeGameString(const std::vector<u_char> &buf, int64_t start)
+// Offsets of every message in a table, sorted. Includes the entry just past the
+// table (the next table's first message), which bounds the last message.
+std::vector<int64_t> SortedMessageOffsets(const std::vector<u_char> &buf,
+                                          u_int start, int entry_count)
+{
+    std::vector<int64_t> offsets;
+    offsets.reserve((size_t) entry_count + 1);
+    for (int msg_no = 0; msg_no <= entry_count; msg_no++)
+    {
+        const int64_t offset = ResolveMessageOffset(buf, start, msg_no);
+        if (offset >= 0) offsets.push_back(offset);
+    }
+    std::sort(offsets.begin(), offsets.end());
+    return offsets;
+}
+
+// Returns the offset just past a message's final terminator. Every page of a
+// document ends in its own terminator, so the message only ends where the next
+// one starts. Without a following message, only the first page is trusted.
+int64_t MessageEnd(const std::vector<u_char> &buf, int64_t offset,
+                   const std::vector<int64_t> &sorted_offsets)
+{
+    const auto next = std::upper_bound(sorted_offsets.begin(),
+                                       sorted_offsets.end(), offset);
+    if (next != sorted_offsets.end())
+    {
+        for (int64_t end = *next; end > offset; end--) // drop any padding
+        {
+            if (buf[end - 1] == kTerminator) return end;
+        }
+    }
+
+    int64_t end = offset;
+    while (end < (int64_t) buf.size() && buf[end] != kTerminator) end++;
+    return std::min(end + 1, (int64_t) buf.size());
+}
+
+std::string DecodeGameString(const std::vector<u_char> &buf, int64_t start,
+                             int64_t end)
 {
     std::string out;
     int guard = 0;
@@ -515,7 +559,15 @@ std::string DecodeGameString(const std::vector<u_char> &buf, int64_t start)
     {
         u_char c = buf[i];
 
-        if (c == kTerminator) break;
+        if (c == kTerminator)
+        {
+            if (i + 1 >= end) break;
+
+            out += "{PAGE}";
+            i += 1;
+            guard = 0;
+            continue;
+        }
 
         // Fixed 6-byte icon header "50 00 XX 01 00 00", XX is the icon-type parameter.
         if (c == 0x50 && i + 6 <= (int64_t) buf.size()
@@ -536,7 +588,7 @@ std::string DecodeGameString(const std::vector<u_char> &buf, int64_t start)
             continue;
         }
 
-        if (c == 0xFA) // paragraph/page break, distinct from the plain linebreak at 0xFE
+        if (c == 0xFA) // paragraph break, distinct from the plain linebreak at 0xFE
         {
             out += "{PARABREAK}";
             i += 1;
@@ -594,12 +646,15 @@ void ExtractTable(const std::vector<u_char> &buf, const std::string &prefix,
                   int &extracted)
 {
     const int entry_count = (int) ((end - start) / 4);
+    const std::vector<int64_t> sorted_offsets =
+        SortedMessageOffsets(buf, start, entry_count);
     for (int msg_no = 0; msg_no < entry_count; msg_no++)
     {
         const int64_t offset = ResolveMessageOffset(buf, start, msg_no);
         if (offset < 0) break;
 
-        const std::string text = DecodeGameString(buf, offset);
+        const std::string text = DecodeGameString(
+            buf, offset, MessageEnd(buf, offset, sorted_offsets));
         if (text.empty()) continue;
 
         contents += "msgid \"" + prefix + "#" + std::to_string(msg_no) + "\"\n";
@@ -924,6 +979,9 @@ bool BuildCategoryBuffer(const ParsedCategory &parsed, int lang,
 
     const int entry_count = builtin != nullptr ? kEnglishSubtitleCount : (int) ((end - start) / 4);
 
+    const std::vector<int64_t> sorted_offsets = builtin != nullptr
+        ? std::vector<int64_t>() : SortedMessageOffsets(blob, start, entry_count);
+
     out.data.clear();
     out.offsets.clear();
     out.offsets.reserve((size_t) entry_count + 1);
@@ -956,15 +1014,8 @@ bool BuildCategoryBuffer(const ParsedCategory &parsed, int lang,
         const int64_t str_offset = ResolveMessageOffset(blob, start, msg_no);
         if (str_offset < 0) { out.data.push_back(kTerminator); continue; }
 
-        size_t i = (size_t) str_offset;
-        const size_t begin = i;
-        while (i < blob.size() && blob[i] != kTerminator)
-        {
-            i++;
-        }
-
-        const size_t copy_end = std::min(i + 1, blob.size());
-        out.data.insert(out.data.end(), blob.begin() + begin, blob.begin() + copy_end);
+        const int64_t str_end = MessageEnd(blob, str_offset, sorted_offsets);
+        out.data.insert(out.data.end(), blob.begin() + str_offset, blob.begin() + str_end);
 
         if (out.data.empty() || out.data.back() != kTerminator) out.data.push_back(kTerminator);
     }
@@ -1035,7 +1086,7 @@ bool ExtractEnglishSubtitles(std::string &contents, int &extracted)
     for (int id = 0; id < kEnglishSubtitleCount; ++id)
     {
         contents += "msgid \"ig_msg#53#" + std::to_string(id) + "\"\n";
-        contents += "msgstr \"" + EscapePoText(DecodeGameString(bank->data, bank->offsets.at(id))) + "\"\n\n";
+        contents += "msgstr \"" + EscapePoText(DecodeGameString(bank->data, bank->offsets.at(id), bank->offsets.at(id + 1))) + "\"\n\n";
         ++extracted;
     }
     return true;
