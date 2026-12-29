@@ -1267,6 +1267,9 @@ void MikuPan_ApplyScreenNegative(void)
         return;
     }
 
+    // Sprites queued before the effect belong under it.
+    MikuPan_FlushTexturedSpriteBatch();
+
     if (!MikuPan_GPUCopyTexture(render_back_msaa.texture.id,
                                 g_screen_negative_scene_copy_id,
                                 render_back_msaa.texture.width,
@@ -1344,6 +1347,8 @@ void MikuPan_ApplyScreenNegative(void)
         };
         MikuPan_SetUniform4fvToCurrentShader(screen_negative,
                                              "uScreenNegative");
+        MikuPan_SetUniform1fToCurrentShader(photo_debug->screen_negative_gain,
+                                            "uScreenNegativeGain");
     }
 
     MikuPan_PipelineInfo *pipeline = MikuPan_GetPipelineInfo(UV4_COLOUR4_POSITION4);
