@@ -3971,6 +3971,11 @@ void ClearDramaCamReq()
     }
 }
 
+int IsDramaCameraActive()
+{
+    return drm_cam_req != 0;
+}
+
 
 MIKUPAN_NAMESPACE_END
 #endif

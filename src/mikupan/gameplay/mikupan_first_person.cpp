@@ -4,6 +4,8 @@
 
 #include "main/glob.h"
 #include "common/ul_math.h"
+#include "ingame/camera/camera.h"
+#include "ingame/map/door_ctl.h"
 #include "ingame/plyr/plyr_ctl.h"
 #include "ingame/plyr/unit_ctl.h"
 #include "graphics/graph3d/sglib.h"
@@ -17,6 +19,10 @@
 #define PI 3.1415928f
 #define DEG2RAD(x) ((float)(x) * PI / 180.0f)
 #define FINDER_MOUSE_RAD_PER_PIXEL 0.004f
+/* Share of the door line-up jump that is left after each frame. */
+#define DOOR_EASE_KEEP 0.88f
+/* A bigger jump than this is a real change of place, not a line-up. */
+#define DOOR_EASE_MAX_DISTANCE 500.0f
 
 
 MIKUPAN_NAMESPACE_BEGIN
@@ -32,6 +38,28 @@ float mikupan_first_person_stick_yaw_speed_deg = 2.4f;
 float mikupan_first_person_stick_pitch_speed_deg = 2.0f;
 
 static int mikupan_first_person_active = 0;
+/* A drama camera left over from before the current special event, which first
+ * person was already overriding. */
+static int mikupan_first_person_ignore_drama_camera = 0;
+
+typedef struct
+{
+    int valid;           /* the last frame was drawn in first person */
+    int in_door;         /* the last frame was part of a door motion */
+    float waist_height;  /* waist height above the floor when standing */
+    sceVu0FVECTOR pos;   /* where Miku was last frame, before easing */
+    float yaw;
+    sceVu0FVECTOR ease;  /* what is left of a line-up jump */
+    float yaw_ease;
+} FIRST_PERSON_BODY;
+
+static FIRST_PERSON_BODY mikupan_first_person_body = {0};
+
+static int MikuPan_FirstPersonInEvent(void)
+{
+    return ingame_wrk.mode == INGAME_MODE_EVENT
+           || ingame_wrk.mode == INGAME_MODE_SPECIAL_EVENT;
+}
 
 static int MikuPan_FirstPersonMotionDrivenMoveActive(void)
 {
@@ -122,10 +150,30 @@ static int MikuPan_FirstPersonCanOwnCamera(void)
         return 0;
     }
 
-    if (ingame_wrk.mode != INGAME_MODE_NOMAL
-        && ingame_wrk.mode != INGAME_MODE_GET_ITEM)
+    switch (ingame_wrk.mode)
     {
-        return 0;
+        case INGAME_MODE_NOMAL:
+        case INGAME_MODE_GET_ITEM:
+        case INGAME_MODE_EVENT:
+            /* Comments and locked doors are events. Some of them ask for a
+             * close-up camera while the message shows, but the player is
+             * already facing the subject. */
+            break;
+        case INGAME_MODE_AREA_MOVE:
+            /* Some doors pass through this for a few frames before they open;
+             * letting go here flashes the normal camera. */
+            break;
+        case INGAME_MODE_SPECIAL_EVENT:
+            /* Item prompts, sealed doors and puzzles. Give way when one asks
+             * for its own camera to show what the player just changed. */
+            if (IsDramaCameraActive()
+                && !mikupan_first_person_ignore_drama_camera)
+            {
+                return 0;
+            }
+            break;
+        default:
+            return 0;
     }
 
     if (plyr_wrk.cond == 1 || plyr_wrk.cond == 2)
@@ -259,9 +307,81 @@ static void MikuPan_FirstPersonUpdateLook(void)
     }
 }
 
+/* Gives the position and yaw the camera should be built from.
+ *
+ * While a door opens, move_box.pos stays in front of it and only the animation
+ * carries Miku through; the game moves move_box.pos to her waist once the motion
+ * ends. Following the waist in the meantime avoids a frozen view and a jump. */
+static void MikuPan_FirstPersonGetBody(sceVu0FVECTOR pos, float* yaw)
+{
+    FIRST_PERSON_BODY* body = &mikupan_first_person_body;
+    MOVE_BOX* mb = &plyr_wrk.move_box;
+    int in_door = MikuPan_FirstPersonDoorMoveActive()
+                  && (door_open_ctrl.stts & 0x1) != 0;
+    int i;
+
+    sceVu0CopyVector(pos, mb->pos);
+    *yaw = mb->rot[1];
+
+    if (in_door && body->valid)
+    {
+        pos[0] = plyr_wrk.bwp[0];
+        pos[1] = plyr_wrk.bwp[1] - body->waist_height;
+        pos[2] = plyr_wrk.bwp[2];
+    }
+    else
+    {
+        body->waist_height = plyr_wrk.bwp[1] - mb->pos[1];
+    }
+
+    if (!body->valid)
+    {
+        sceVu0FVECTOR zero = {0.0f, 0.0f, 0.0f, 0.0f};
+
+        sceVu0CopyVector(body->ease, zero);
+        body->yaw_ease = 0.0f;
+    }
+    else if (in_door || body->in_door)
+    {
+        /* The game snaps Miku in line with the door before the motion starts.
+         * Turn that into a short glide. */
+        sceVu0FVECTOR jump;
+        float distance;
+
+        sceVu0SubVector(jump, body->pos, pos);
+        distance = sqrtf(jump[0] * jump[0] + jump[1] * jump[1]
+                         + jump[2] * jump[2]);
+
+        if (distance > 20.0f && distance < DOOR_EASE_MAX_DISTANCE)
+        {
+            sceVu0AddVector(body->ease, body->ease, jump);
+        }
+
+        body->yaw_ease += body->yaw - *yaw;
+        RotLimitChk(&body->yaw_ease);
+    }
+
+    sceVu0CopyVector(body->pos, pos);
+    body->yaw = *yaw;
+    body->in_door = in_door;
+    body->valid = 1;
+
+    for (i = 0; i < 3; i++)
+    {
+        pos[i] += body->ease[i];
+        body->ease[i] *= DOOR_EASE_KEEP;
+    }
+
+    *yaw += body->yaw_ease;
+    RotLimitChk(yaw);
+    body->yaw_ease *= DOOR_EASE_KEEP;
+}
+
 static void MikuPan_FirstPersonBuildCamera(void)
 {
     MOVE_BOX* mb = &plyr_wrk.move_box;
+    sceVu0FVECTOR body_pos;
+    float body_yaw;
     sceVu0FVECTOR eye_offset = {
         0.0f,
         -mikupan_first_person_eye_height,
@@ -276,19 +396,23 @@ static void MikuPan_FirstPersonBuildCamera(void)
     };
     sceVu0FVECTOR yaw_rot = {
         0.0f,
-        mb->rot[1],
+        0.0f,
         0.0f,
         0.0f
     };
     sceVu0FVECTOR look_rot = {
         plyr_wrk.frot_x,
-        mb->rot[1],
+        0.0f,
         0.0f,
         0.0f
     };
 
+    MikuPan_FirstPersonGetBody(body_pos, &body_yaw);
+    yaw_rot[1] = body_yaw;
+    look_rot[1] = body_yaw;
+
     RotFvector(yaw_rot, eye_offset);
-    sceVu0AddVector(camera.p, mb->pos, eye_offset);
+    sceVu0AddVector(camera.p, body_pos, eye_offset);
 
     RotFvector(look_rot, look_offset);
     sceVu0AddVector(camera.i, camera.p, look_offset);
@@ -356,6 +480,13 @@ int MikuPan_FirstPersonEnabled(void)
 
 int MikuPan_FirstPersonActive(void)
 {
+    /* Cutscenes run inside an event but skip CameraMain(), which would
+     * otherwise leave the flag set from the last frame before the scene. */
+    if (MikuPan_FirstPersonInEvent() && (ingame_wrk.stts & 0x8) != 0)
+    {
+        return 0;
+    }
+
     return mikupan_first_person_active;
 }
 
@@ -375,6 +506,7 @@ void MikuPan_FirstPersonSetEnabled(int enabled)
     if (!mikupan_first_person_enabled)
     {
         mikupan_first_person_active = 0;
+        mikupan_first_person_body.valid = 0;
     }
 }
 
@@ -417,9 +549,16 @@ int MikuPan_FirstPersonCameraCtrl(void)
 {
     int can_own_gameplay;
 
+    if (ingame_wrk.mode != INGAME_MODE_SPECIAL_EVENT
+        || !IsDramaCameraActive())
+    {
+        mikupan_first_person_ignore_drama_camera = IsDramaCameraActive();
+    }
+
     if (!MikuPan_FirstPersonCanOwnCamera())
     {
         mikupan_first_person_active = 0;
+        mikupan_first_person_body.valid = 0;
         return 0;
     }
 
@@ -527,7 +666,7 @@ int MikuPan_FirstPersonShouldBlockSpotMove(void)
 
 int MikuPan_FirstPersonShouldHidePlayerModel(void)
 {
-    if (mikupan_first_person_active)
+    if (MikuPan_FirstPersonActive())
     {
         return 1;
     }
@@ -552,11 +691,11 @@ int MikuPan_FirstPersonShouldHidePlayerModel(void)
 
 int MikuPan_FirstPersonUseFinderFog(void)
 {
-    return mikupan_first_person_active;
+    return MikuPan_FirstPersonActive();
 }
 
 int MikuPan_FirstPersonShouldUseCameraSpotlight(void)
 {
-    return mikupan_first_person_active;
+    return MikuPan_FirstPersonActive();
 }
 MIKUPAN_NAMESPACE_END
