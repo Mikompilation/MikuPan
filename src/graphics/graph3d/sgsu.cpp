@@ -464,15 +464,27 @@ static int SkinWeightedNormalIndex(u_int ps2_offset)
 
 static void SkinGatherPalette(void)
 {
-    if (lcp == g_skin_palette_last_lcp)
-    {
-        return; /* same model as the previous skinned mesh — already gathered */
-    }
-
     int bones = blocksm;
     if (bones <= 0)
     {
         bones = 1;
+    }
+
+    /* The same model can be drawn several times in a row with other matrices
+     * (the ropes of a room share one), so the pointer alone is not enough. */
+    if (lcp == g_skin_palette_last_lcp && bones == g_skin_palette_bones)
+    {
+        int b = 0;
+        while (b < bones
+               && memcmp(g_skin_palette + (long long) b * MIKUPAN_SKIN_MATRIX_BYTES,
+                         lcp[b].lwmtx, MIKUPAN_SKIN_MATRIX_BYTES) == 0)
+        {
+            b++;
+        }
+        if (b == bones)
+        {
+            return;
+        }
     }
 
     if (SkinEnsure(&g_skin_palette, &g_skin_palette_cap,
