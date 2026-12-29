@@ -231,7 +231,8 @@ float4 main(PSInput input) : SV_Target0
     {
         float strength = clamp(uScreenNegative.a, 0.0, 1.0);
         float3 negative_color =
-            clamp(uScreenNegative.rgb - color, 0.0.xxx, 1.0.xxx);
+            clamp((uScreenNegative.rgb - color) * uScreenNegativeGain.x,
+                  0.0.xxx, 1.0.xxx);
         color = lerp(color, negative_color, strength);
     }
 

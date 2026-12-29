@@ -517,7 +517,7 @@ void MikuPan_SetPhotoNegativeOverlayActiveForFrame(int x, int y, int w, int h,
 }
 
 void MikuPan_SetScreenNegativeOverlayActiveForFrame(float r, float g, float b,
-                                                    float strength)
+                                                    float gain, float strength)
 {
     if (strength <= 0.0f)
     {
@@ -534,6 +534,7 @@ void MikuPan_SetScreenNegativeOverlayActiveForFrame(float r, float g, float b,
     g_photo_debug.screen_negative_r = r;
     g_photo_debug.screen_negative_g = g;
     g_photo_debug.screen_negative_b = b;
+    g_photo_debug.screen_negative_gain = gain;
     g_photo_debug.screen_negative_strength = strength;
 }
 

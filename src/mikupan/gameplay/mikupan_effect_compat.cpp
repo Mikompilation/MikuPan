@@ -286,18 +286,20 @@ int MikuPan_TryScreenNegativeOverlay(u_char r, u_char g, u_char b, u_char alp, u
     /*
      * Native replacement for EF_NEGA's framebuffer-feedback draw.  The
      * original SubNega() body remains in effect_scr.c as the authoritative PS2
-     * path/fallback; this hook is only used when MikuPan can express the same
-     * fade data over the composed SDL GPU scene framebuffer.
+     * path/fallback. The PS2 draws two sprites: the first blends
+     * (colour - frame) * alp / 128 (so a dark colour with a high alp gives a
+     * high-contrast negative), the second fades that over the frame by alp2.
+     *
+     * It is applied to the scene right away, so that whatever is drawn later
+     * (the film noise, the fade frame, the HUD) stays on top of it.
      */
-    const float strength = (float)alp2 / 128.0f;
-
-    (void)alp;
-
     MikuPan_SetScreenNegativeOverlayActiveForFrame(
-        MikuPan_ConvertScaleColor(r),
-        MikuPan_ConvertScaleColor(g),
-        MikuPan_ConvertScaleColor(b),
-        strength);
+        (float)r / 255.0f,
+        (float)g / 255.0f,
+        (float)b / 255.0f,
+        (float)alp / 128.0f,
+        (float)alp2 / 128.0f);
+    MikuPan_ApplyScreenNegative();
 
     return 1;
 }

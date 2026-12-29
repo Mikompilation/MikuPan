@@ -104,6 +104,7 @@ typedef struct
     float screen_negative_r;
     float screen_negative_g;
     float screen_negative_b;
+    float screen_negative_gain;
     float screen_negative_strength;
 } MikuPan_PhotoDebugInfo;
 
@@ -208,7 +209,7 @@ void MikuPan_SetPhotoBasePreviewOverlayActiveForFrame(int x, int y, int w, int h
 void MikuPan_SetPhotoNegativeOverlayActiveForFrame(int x, int y, int w, int h,
                                                    float strength);
 void MikuPan_SetScreenNegativeOverlayActiveForFrame(float r, float g, float b,
-                                                    float strength);
+                                                    float gain, float strength);
 void MikuPan_ApplyScreenNegative(void);
 void MikuPan_ClearScreenNegativeOverlay(void);
 void MikuPan_ClearPhotoPreviewOverlay(void);

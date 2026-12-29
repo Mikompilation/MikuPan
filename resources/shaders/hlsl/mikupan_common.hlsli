@@ -41,7 +41,7 @@ cbuffer MikuPanUniforms : register(b0, MIKUPAN_UNIFORM_SPACE)
     float4 uCrt3;    // x=blend radius, y=noise, z=flicker, w=glow
     float4 uParams1; // x=time, y=photo negative strength, z=contrast, w=shadow depth
     float4 uPs2Feedback; // x=strength, y=burn, z=saturation, w=ghost
-    float4 uScreenNegative; // rgb=Himuro negative colour, a=strength
+    float4 uScreenNegative; // rgb=EF_NEGA colour, a=fade strength
 
     int4 uFlags0; // x=renderNormals, y=disableLighting, z=staticLighting, w=meshLightingMode
     int4 uFlags1; // x=mirrorSurfacePass, y=shadowEnabled, z=shadowDebugView, w=crtEnabled
@@ -51,6 +51,8 @@ cbuffer MikuPanUniforms : register(b0, MIKUPAN_UNIFORM_SPACE)
     float4 uHdrOutput; // x=paper white in output colorspace, y=usable headroom
 
     int4 uFlags3; // x=blackWhiteTexel (gray the sampled model texel), y=uiHdrOutput (UI drawn straight onto the HDR swapchain)
+
+    float4 uScreenNegativeGain; // x=EF_NEGA gain
 };
 
 cbuffer LightBlock : register(b1, MIKUPAN_UNIFORM_SPACE)

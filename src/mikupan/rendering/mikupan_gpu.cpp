@@ -949,6 +949,7 @@ static void SetDefaultUniforms(void)
     g_uniforms.uScreenNegative[1] = 0.5f;
     g_uniforms.uScreenNegative[2] = 0.5f;
     g_uniforms.uScreenNegative[3] = 0.0f;
+    g_uniforms.uScreenNegativeGain[0] = 1.0f;
     g_uniforms.uHdrOutput[0] = 1.0f;
     g_uniforms.uHdrOutput[1] = 1.0f;
     g_uniforms.uParams0[1] = 0.6f;
@@ -4869,6 +4870,10 @@ void MikuPan_GPUSetFloat(const char* name, float value)
     else if (strcmp(name, "uTime") == 0)
     {
         g_uniforms.uParams1[0] = value;
+    }
+    else if (strcmp(name, "uScreenNegativeGain") == 0)
+    {
+        g_uniforms.uScreenNegativeGain[0] = value;
     }
     else if (strcmp(name, "uPhotoNegativeStrength") == 0)
     {

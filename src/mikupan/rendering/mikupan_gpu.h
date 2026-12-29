@@ -126,6 +126,9 @@ typedef struct MikuPan_GPUUniformBlock
 
     // x=gray the sampled model texel (black & white mode, baked textures)
     int uFlags3[4];
+
+    // x=EF_NEGA gain
+    float uScreenNegativeGain[4];
 } MikuPan_GPUUniformBlock;
 
 /// Create the SDL_GPU device and claim the window. gpu_driver requests an
